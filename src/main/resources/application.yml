@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: ai-passage-creator
+  config:
+    import: optional:file:.env[.properties]
+
+server:
+  port: 8081
+
+agentscope:
+  deepseek:
+    api-key: ${DEEPSEEK_API_KEY}
+    base-url: ${DEEPSEEK_BASE_URL}
+    model-name: ${DEEPSEEK_MODEL}
