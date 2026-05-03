@@ -7,11 +7,14 @@ import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.ArticleOutline;
+import com.yzb.model.dto.article.ArticleOutlineOutput;
+import com.yzb.model.dto.article.OutlineSection;
 import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.OpenAIChatModel;
+import io.agentscope.core.model.StructuredOutputReminder;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -78,32 +81,15 @@ public class OutlineGeneratorAgent implements NodeAction {
                         你是一个中文文章大纲策划助手。
                         请根据用户选题、文章风格和标题方案，生成一份结构化文章大纲。
                         
-                        只输出 JSON 对象，不要 Markdown，不要解释，不要代码块。
-                        JSON 格式必须严格如下：
-                        {
-                          "selectedMainTitle": "选中的主标题",
-                          "selectedSubTitle": "选中的副标题",
-                          "sections": [
-                            {
-                              "title": "章节标题",
-                              "points": ["写作要点1", "写作要点2"]
-                            }
-                          ]
-                        }
-                        
                         要求：
                         1. 必须围绕用户选中的标题生成大纲。
                         2. 生成 4 到 6 个章节。
                         3. 每个章节包含 2 到 3 个写作要点。
-                        4. 只返回 JSON，不要解释。
-                        5. 不要返回 Markdown。
-                        6. 不要使用 ```json 代码块。
-                        7. 不要在 JSON 前后添加任何文字。
-                        8. 所有字符串内容内部禁止使用英文双引号 "。
-                        9. 如果需要强调词语，请使用《》或‘’。
-                        10. JSON 必须能被 Jackson ObjectMapper 直接解析。
+                        4. selectedMainTitle 使用用户选中的主标题。
+                        5. selectedSubTitle 使用用户选中的副标题。
                         """)
                 .model(deepSeekChatModel)
+                .structuredOutputReminder(StructuredOutputReminder.PROMPT)
                 .maxIters(1);
 
         var hook = studioHookFactory.createHook();
@@ -128,17 +114,21 @@ public class OutlineGeneratorAgent implements NodeAction {
                         """.formatted(topic, style == null || style.isBlank() ? "默认" : style, selectedTitle))
                 .build();
 
-        Msg response = agent.call(userMessage).block(Duration.ofSeconds(90));
+        Msg response = agent.call(userMessage, ArticleOutlineOutput.class).block(Duration.ofSeconds(90));
 
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "大纲生成失败：模型没有返回内容");
 
-        String content = response.getTextContent();
-        ThrowUtils.throwIf(content == null || content.isBlank(), ErrorCode.OPERATION_ERROR, "大纲生成失败：模型返回为空");
+        ArticleOutlineOutput output = response.getStructuredData(ArticleOutlineOutput.class);
+        ThrowUtils.throwIf(output == null,
+                ErrorCode.OPERATION_ERROR,
+                "大纲生成失败：结构化输出为空");
 
-        try {
-            return objectMapper.readValue(content, ArticleOutline.class);
-        } catch (Exception e) {
-            throw new IllegalStateException("大纲生成失败：模型返回的不是合法 JSON，原始内容：" + content, e);
-        }
+        return new ArticleOutline(
+                output.selectedMainTitle,
+                output.selectedSubTitle,
+                output.sections == null ? null : output.sections.stream()
+                        .map(section -> new OutlineSection(section.title, section.points))
+                        .toList()
+        );
     }
 }

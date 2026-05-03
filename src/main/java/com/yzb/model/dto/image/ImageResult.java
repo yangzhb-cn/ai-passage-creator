@@ -1,6 +1,5 @@
 package com.yzb.model.dto.image;
 
-import java.util.List;
 
 /**
  * @author yangzhibin

@@ -2,16 +2,16 @@ package com.yzb.agent.agents;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.TitleOption;
+import com.yzb.model.dto.article.TitleOptionsOutput;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.OpenAIChatModel;
+import io.agentscope.core.model.StructuredOutputReminder;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -32,14 +32,11 @@ public class TitleGeneratorAgent implements NodeAction {
 
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
-    private final ObjectMapper objectMapper;
 
     public TitleGeneratorAgent(StudioHookFactory studioHookFactory,
-                               OpenAIChatModel deepSeekChatModel,
-                               ObjectMapper objectMapper) {
+                               OpenAIChatModel deepSeekChatModel) {
         this.studioHookFactory = studioHookFactory;
         this.deepSeekChatModel = deepSeekChatModel;
-        this.objectMapper = objectMapper;
     }
 
     /**
@@ -71,36 +68,15 @@ public class TitleGeneratorAgent implements NodeAction {
                         你是一个中文爆款文章标题策划助手。
                         根据用户给出的选题和文章风格，生成 5 个标题方案。
                         
-                        只输出 JSON 数组。
-                        不要输出 Markdown。
-                        不要输出解释。
-                        不要输出代码块。
-                        不要在 JSON 前后添加任何文字。
-                        
-                        数组必须包含 5 个对象。
-                        每个对象必须包含且只能包含以下 3 个字段：
-                        - mainTitle
-                        - subTitle
-                        - reason
-                        
-                        JSON 格式必须严格如下：
-                        [
-                          {
-                            "mainTitle": "主标题",
-                            "subTitle": "副标题",
-                            "reason": "推荐理由"
-                          }
-                        ]
-                        
-                        注意：
-                        1. 只返回 JSON，不要解释。
-                        2. 不要返回 Markdown。
-                        3. 不要使用 ```json 代码块。
-                        4. 所有字符串内容内部禁止使用英文双引号 "。
-                        5. 如果需要强调词语，请使用《》或‘’。
-                        6. JSON 必须能被 Jackson ObjectMapper 直接解析。
+                        输出要求：
+                        1. 必须生成 5 个标题方案。
+                        2. 每个标题方案包含 mainTitle、subTitle、reason。
+                        3. mainTitle 是主标题。
+                        4. subTitle 是副标题。
+                        5. reason 是推荐理由。
                         """)
                 .model(deepSeekChatModel)
+                .structuredOutputReminder(StructuredOutputReminder.PROMPT)
                 .maxIters(1);
 
         var hook = studioHookFactory.createHook();
@@ -119,21 +95,22 @@ public class TitleGeneratorAgent implements NodeAction {
                         """.formatted(topic, style == null || style.isBlank() ? "默认" : style))
                 .build();
 
-        Msg response = agent.call(userMessage).block(Duration.ofSeconds(90));
+        Msg response = agent.call(userMessage, TitleOptionsOutput.class).block(Duration.ofSeconds(90));
 
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "标题生成失败：模型没有返回内容");
 
-        String content = response.getTextContent();
-        ThrowUtils.throwIf(content == null || content.isBlank(), ErrorCode.OPERATION_ERROR, "标题生成失败：模型返回为空");
+        TitleOptionsOutput output = response.getStructuredData(TitleOptionsOutput.class);
+        ThrowUtils.throwIf(output == null || output.titles == null,
+                ErrorCode.OPERATION_ERROR,
+                "标题生成失败：结构化输出为空");
 
-        List<TitleOption> titles = null;
-        try {
-            titles = objectMapper.readValue(content, new TypeReference<List<TitleOption>>() {
-            });
-        } catch (Exception e) {
-            throw new IllegalStateException("标题生成失败：模型返回的不是合法 JSON，原始内容：" + content, e);
-        }
-
+        List<TitleOption> titles = output.titles.stream()
+                .map(title -> new TitleOption(
+                        title.mainTitle,
+                        title.subTitle,
+                        title.reason
+                ))
+                .toList();
         validateTitleOptions(titles);
         return titles;
     }
