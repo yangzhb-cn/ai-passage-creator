@@ -1,50 +1,131 @@
 package com.yzb.agent.agents;
 
+import com.alibaba.cloud.ai.graph.OverAllState;
+import com.alibaba.cloud.ai.graph.action.NodeAction;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yzb.agent.config.StudioHookFactory;
+import com.yzb.exception.ErrorCode;
+import com.yzb.exception.ThrowUtils;
+import com.yzb.model.dto.article.ArticleOutline;
+import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.OpenAIChatModel;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 /**
  * @author yangzhibin
  * @date 2026/5/2 17:13
- * @description
+ * @description 正文 Agent 读取 topic、style、titles、outline，输出 content
  */
 @Component
-public class ContentGeneratorAgent {
-    private final OpenAIChatModel deepSeekChatModel;
+public class ContentGeneratorAgent implements NodeAction {
 
-    public ContentGeneratorAgent(OpenAIChatModel deepSeekChatModel) {
+    public static final String INPUT_TOPIC = "topic";
+    public static final String INPUT_STYLE = "style";
+    public static final String INPUT_SELECTED_TITLE = "selectedTitle";
+    public static final String INPUT_OUTLINE = "outline";
+    public static final String OUTPUT_CONTENT = "content";
+
+    private final OpenAIChatModel deepSeekChatModel;
+    private final StudioHookFactory studioHookFactory;
+    private final ObjectMapper objectMapper;
+
+    public ContentGeneratorAgent(OpenAIChatModel deepSeekChatModel,
+                                 StudioHookFactory studioHookFactory,
+                                 ObjectMapper objectMapper) {
         this.deepSeekChatModel = deepSeekChatModel;
+        this.studioHookFactory = studioHookFactory;
+        // StateGraph 传对象时可能变成 LinkedHashMap，用 objectMapper.convertValue 更稳
+        this.objectMapper = objectMapper;
     }
 
-    public String generate(String topic) {
-        ReActAgent agent = ReActAgent.builder()
+    /**
+     * StateGraph 节点入口：根据标题和大纲生成正文。
+     */
+    @Override
+    public Map<String, Object> apply(OverAllState state) {
+        String topic = state.value(INPUT_TOPIC)
+                .map(Object::toString)
+                .orElseThrow(() -> new IllegalArgumentException("缺少 topic 参数"));
+
+        String style = state.value(INPUT_STYLE)
+                .map(Object::toString)
+                .orElse("");
+
+        TitleOption selectedTitle = state.value(INPUT_SELECTED_TITLE)
+                .map(value -> objectMapper.convertValue(value, TitleOption.class))
+                .orElseThrow(() -> new IllegalArgumentException("缺少 selectedTitle 参数"));
+
+
+        ArticleOutline outline = state.value(INPUT_OUTLINE)
+                .map(value -> (ArticleOutline) value)
+                .orElseThrow(() -> new IllegalArgumentException("缺少 outline 参数"));
+
+        String content = generate(topic, style, selectedTitle, outline);
+        return Map.of(OUTPUT_CONTENT, content);
+    }
+
+    /**
+     * 调用模型，根据选题、风格、标题方案和大纲生成正文。
+     */
+    public String generate(String topic, String style, TitleOption selectedTitle, ArticleOutline outline) {
+        ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
+        ThrowUtils.throwIf(selectedTitle == null, ErrorCode.PARAMS_ERROR, "selectedTitle 不能为空");
+        ThrowUtils.throwIf(outline == null, ErrorCode.PARAMS_ERROR, "outline 不能为空");
+
+        ReActAgent.Builder builder = ReActAgent.builder()
                 .name("content_generator")
                 .sysPrompt("""
-                        你是一个中文文章创作助手。
-                        请根据用户给出的选题，生成一篇结构清晰、适合阅读的 Markdown 文章。
-                        文章需要包含标题、导语、正文小节和总结。
-                        不要生成图片，不要编造数据来源。
-                        """)
+                    你是一个中文文章创作助手。
+                    请根据用户选题、文章风格、标题方案和文章大纲，生成一篇结构清晰的 Markdown 文章。
+                    要求：
+                    1. 使用大纲中选定的主标题作为文章标题。
+                    2. 开头有导语。
+                    3. 正文分节清晰。
+                    4. 结尾有总结。
+                    5. 不要生成图片。
+                    6. 不要编造数据来源。
+                    """)
                 .model(deepSeekChatModel)
-                .maxIters(3)
-                .build();
+                .maxIters(3);
+
+        var hook = studioHookFactory.createHook();
+        if (hook != null) {
+            builder.hook(hook);
+        }
+
+        ReActAgent agent = builder.build();
 
         Msg userMessage = Msg.builder()
                 .name("user")
                 .role(MsgRole.USER)
-                .textContent("请根据这个选题写一篇文章：" + topic)
+                .textContent("""
+                        用户选中的标题：
+                        %s
+                        
+                        文章风格：
+                        %s
+                        
+                        标题方案：
+                        %s
+                        
+                        文章大纲：
+                        %s
+                        """.formatted(topic, style.isBlank() ? "默认" : style, selectedTitle, outline))
                 .build();
 
-        Msg response = agent.call(userMessage).block();
+        Msg response = agent.call(userMessage).block(Duration.ofSeconds(120));
 
-        if (response == null || response.getTextContent() == null || response.getTextContent().isBlank()) {
-            throw new IllegalStateException("正文生成失败：模型没有返回内容");
-        }
+        ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "正文生成失败：模型没有返回内容");
+        String content = response.getTextContent();
+        ThrowUtils.throwIf(content == null || content.isBlank(), ErrorCode.OPERATION_ERROR, "正文生成失败：模型返回为空");
 
-        return response.getTextContent();
+        return content;
     }
 }

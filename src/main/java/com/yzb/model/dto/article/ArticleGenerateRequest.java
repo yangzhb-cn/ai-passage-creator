@@ -5,5 +5,5 @@ package com.yzb.model.dto.article;
  * @date 2026/5/2 17:32
  * @description
  */
-public record ArticleGenerateRequest(String topic) {
+public record ArticleGenerateRequest(String topic, String style) {
 }

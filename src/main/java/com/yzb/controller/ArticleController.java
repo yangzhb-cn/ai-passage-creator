@@ -1,15 +1,19 @@
 package com.yzb.controller;
 
+import com.yzb.agent.ArticleAgentOrchestrator;
+import com.yzb.common.BaseResponse;
+import com.yzb.common.ResultUtils;
+import com.yzb.exception.ErrorCode;
+import com.yzb.exception.ThrowUtils;
+import com.yzb.model.dto.article.ArticleCreationResult;
 import com.yzb.model.dto.article.ArticleGenerateRequest;
-import com.yzb.model.dto.article.ArticleGenerateResponse;
+import com.yzb.model.dto.article.ArticleState;
+import com.yzb.model.dto.article.ArticleTitleSelectRequest;
 import com.yzb.service.ArticleAgentService;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Map;
 
 /**
  * @author yangzhibin
@@ -27,17 +31,49 @@ public class ArticleController {
         this.articleAgentService = articleAgentService;
     }
 
-    @PostMapping("/generate")
-    public ResponseEntity<?> generate(@RequestBody ArticleGenerateRequest request) {
-        try {
-            if (request == null) {
-                throw new IllegalArgumentException("请求体不能为空");
-            }
+    @PostMapping("/create")
+    public BaseResponse<ArticleCreationResult> create(
+            @RequestBody(required = false) ArticleGenerateRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
 
-            String content = articleAgentService.generateArticle(request.topic());
-            return ResponseEntity.ok(new ArticleGenerateResponse(request.topic(), content));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        }
+        ArticleCreationResult result =
+                articleAgentService.createArticle(request.topic(), request.style());
+
+        return ResultUtils.success(result);
+    }
+    /**
+     * 生成标题
+     */
+    @PostMapping("/titles")
+    public BaseResponse<ArticleState> generateTitles(
+            @RequestBody(required = false) ArticleGenerateRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState result = articleAgentService.generateTitles(request.topic(), request.style());
+        return ResultUtils.success(result);
+    }
+
+    /**
+     * 选择标题并生成大纲
+     */
+    @PostMapping("/outline")
+    public BaseResponse<ArticleState> generateOutline(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState result = articleAgentService.generateOutline(request.taskId(), request.titleIndex());
+        return ResultUtils.success(result);
+    }
+
+    /**
+     * 生成内容
+     */
+    @PostMapping("/content")
+    public BaseResponse<ArticleState> generateContent(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState result = articleAgentService.generateContent(request.taskId());
+        return ResultUtils.success(result);
     }
 }

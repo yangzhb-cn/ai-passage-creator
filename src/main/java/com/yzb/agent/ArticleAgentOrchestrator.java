@@ -1,11 +1,19 @@
-package com.yzb.agent.agents;
+package com.yzb.agent;
 
 import com.alibaba.cloud.ai.graph.*;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
 import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yzb.agent.agents.ContentGeneratorAgent;
+import com.yzb.agent.agents.OutlineGeneratorAgent;
+import com.yzb.agent.agents.TitleGeneratorAgent;
+import com.yzb.model.dto.article.*;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -16,12 +24,14 @@ import static com.alibaba.cloud.ai.graph.action.AsyncNodeAction.node_async;
 /**
  * @author yangzhibin
  * @date 2026/5/2 19:19
- * @description
+ * @description 编排器只定义流程图，不写节点业务逻辑
  */
-
+@Slf4j
 @Component
 public class ArticleAgentOrchestrator {
+
     private static final String KEY_TOPIC = "topic";
+    private static final String KEY_STYLE = "style";
     private static final String KEY_TITLES = "titles";
     private static final String KEY_OUTLINE = "outline";
     private static final String KEY_CONTENT = "content";
@@ -30,74 +40,227 @@ public class ArticleAgentOrchestrator {
     private final OutlineGeneratorAgent outlineGeneratorAgent;
     private final ContentGeneratorAgent contentGeneratorAgent;
 
+    private static final String KEY_SELECTED_TITLE = "selectedTitle";
+
+
+    private final ObjectMapper objectMapper;
+
     public ArticleAgentOrchestrator(TitleGeneratorAgent titleGeneratorAgent,
                                     OutlineGeneratorAgent outlineGeneratorAgent,
-                                    ContentGeneratorAgent contentGeneratorAgent) {
+                                    ContentGeneratorAgent contentGeneratorAgent,
+                                    ObjectMapper objectMapper) {
         this.titleGeneratorAgent = titleGeneratorAgent;
         this.outlineGeneratorAgent = outlineGeneratorAgent;
         this.contentGeneratorAgent = contentGeneratorAgent;
+        this.objectMapper = objectMapper;
     }
 
-    public ArticleCreationResult createArticle(String topic) {
+    /**
+     * 执行文章生成流程：标题 -> 大纲 -> 正文。
+     */
+    public ArticleCreationResult createArticle(ArticleState articleState) {
+        long start = System.currentTimeMillis();
+
+        executePhase1GenerateTitles(articleState);
+        executePhase2GenerateOutline(articleState);
+        executePhase3GenerateContent(articleState);
+
+        ArticleCreationResult articleCreationResult = buildResult(articleState);
+
+        log.info("文章 StateGraph 编排完成, durationMs={}",
+                System.currentTimeMillis() - start);
+
+        return articleCreationResult;
+    }
+
+    /**
+     * 根据当前文章状态构造接口返回结果。
+     */
+    public ArticleCreationResult buildResult(ArticleState articleState) {
+        List<AgentStep> steps = List.of(
+                new AgentStep(
+                        "title_generator",
+                        Map.of(
+                                KEY_TOPIC, articleState.getTopic(),
+                                KEY_STYLE, articleState.getStyle()
+                        ),
+                        Map.of(
+                                KEY_TITLES, articleState.getTitleOptions()
+                        )
+                ),
+                new AgentStep(
+                        "outline_generator",
+                        Map.of(
+                                KEY_TOPIC, articleState.getTopic(),
+                                KEY_STYLE, articleState.getStyle(),
+                                KEY_TITLES, articleState.getTitleOptions(),
+                                "selectedTitle", articleState.getSelectedTitle()
+                        ),
+                        Map.of(
+                                KEY_OUTLINE, articleState.getOutline()
+                        )
+                ),
+                new AgentStep(
+                        "content_generator",
+                        Map.of(
+                                KEY_TOPIC, articleState.getTopic(),
+                                KEY_STYLE, articleState.getStyle(),
+                                "selectedTitle", articleState.getSelectedTitle(),
+                                KEY_OUTLINE, articleState.getOutline()
+                        ),
+                        Map.of(
+                                KEY_CONTENT, articleState.getContent()
+                        )
+                )
+        );
+
+        return new ArticleCreationResult(
+                articleState.getTopic(),
+                articleState.getStyle(),
+                steps,
+                articleState.getTitleOptions(),
+                articleState.getOutline(),
+                articleState.getContent()
+        );
+    }
+
+
+    /**
+     * 阶段1：生成标题方案。
+     */
+    public void executePhase1GenerateTitles(ArticleState articleState) {
+        log.info("阶段1：开始生成标题, taskId={}", articleState.getTaskId());
+
         try {
-            StateGraph graph = buildGraph();
+            StateGraph graph = buildPhase1Graph();
             CompiledGraph compiledGraph = graph.compile();
 
             Map<String, Object> inputs = new HashMap<>();
-            inputs.put(KEY_TOPIC, topic);
+            inputs.put(KEY_TOPIC, articleState.getTopic());
+            inputs.put(KEY_STYLE, articleState.getStyle());
 
             Optional<OverAllState> result = compiledGraph.invoke(inputs);
             if (result.isEmpty()) {
-                throw new IllegalStateException("文章编排执行失败：没有返回结果");
+                throw new IllegalStateException("标题生成失败：没有返回结果");
             }
 
             OverAllState state = result.get();
 
-            String titles = getRequiredText(state, KEY_TITLES);
-            String outline = getRequiredText(state, KEY_OUTLINE);
-            String content = getRequiredText(state, KEY_CONTENT);
+            List<TitleOption> titles = state.value(KEY_TITLES)
+                    .map(value -> objectMapper.convertValue(value, new TypeReference<List<TitleOption>>() {}))
+                    .orElseThrow(() -> new IllegalStateException("缺少状态：" + KEY_TITLES));
 
-            return new ArticleCreationResult(topic, titles, outline, content);
+            articleState.setTitleOptions(titles);
+
+            log.info("阶段1：标题生成完成, count={}", titles.size());
         } catch (GraphStateException e) {
-            throw new IllegalStateException("文章编排图构建失败", e);
+            throw new IllegalStateException("阶段1图构建失败", e);
         }
     }
 
-    private StateGraph buildGraph() throws GraphStateException {
-        return new StateGraph(createKeyStrategyFactory())
-                .addNode("title_generator", node_async(this::generateTitles))
-                .addNode("outline_generator", node_async(this::generateOutline))
-                .addNode("content_generator", node_async(this::generateContent))
+    /**
+     * 阶段2：根据标题方案生成大纲。
+     */
+    public void executePhase2GenerateOutline(ArticleState articleState) {
+        log.info("阶段2：开始生成大纲, taskId={}", articleState.getTaskId());
 
+        try {
+            StateGraph graph = buildPhase2Graph();
+            CompiledGraph compiledGraph = graph.compile();
+
+            Map<String, Object> inputs = new HashMap<>();
+            inputs.put(KEY_TOPIC, articleState.getTopic());
+            inputs.put(KEY_STYLE, articleState.getStyle());
+            inputs.put(KEY_TITLES, articleState.getTitleOptions());
+            // 大纲 Agent 可以知道用户选了哪个标题
+            inputs.put(KEY_SELECTED_TITLE, articleState.getSelectedTitle());
+
+            Optional<OverAllState> result = compiledGraph.invoke(inputs);
+            if (result.isEmpty()) {
+                throw new IllegalStateException("大纲生成失败：没有返回结果");
+            }
+
+            OverAllState state = result.get();
+
+            ArticleOutline outline = state.value(KEY_OUTLINE)
+                    .map(this::toArticleOutline)
+                    .orElseThrow(() -> new IllegalStateException("缺少状态：" + KEY_OUTLINE));
+
+            articleState.setOutline(outline);
+
+            log.info("阶段2：大纲生成完成, sections={}", outline.sections().size());
+        } catch (GraphStateException e) {
+            throw new IllegalStateException("阶段2图构建失败", e);
+        }
+    }
+
+    /**
+     * 阶段3：根据标题和大纲生成正文。
+     */
+    public void executePhase3GenerateContent(ArticleState articleState) {
+        log.info("阶段3：开始生成正文, taskId={}", articleState.getTaskId());
+
+        try {
+            StateGraph graph = buildPhase3Graph();
+            CompiledGraph compiledGraph = graph.compile();
+
+            Map<String, Object> inputs = new HashMap<>();
+            inputs.put(KEY_TOPIC, articleState.getTopic());
+            inputs.put(KEY_STYLE, articleState.getStyle());
+            inputs.put(KEY_SELECTED_TITLE, articleState.getSelectedTitle());
+            inputs.put(KEY_OUTLINE, articleState.getOutline());
+
+            Optional<OverAllState> result = compiledGraph.invoke(inputs);
+            if (result.isEmpty()) {
+                throw new IllegalStateException("正文生成失败：没有返回结果");
+            }
+
+            OverAllState state = result.get();
+
+            String content = getRequiredText(state, KEY_CONTENT);
+            articleState.setContent(content);
+
+            log.info("阶段3：正文生成完成, length={}", content.length());
+        } catch (GraphStateException e) {
+            throw new IllegalStateException("阶段3图构建失败", e);
+        }
+    }
+
+
+
+    /**
+     * 构建阶段1图：标题生成。
+     */
+    private StateGraph buildPhase1Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("title_generator", node_async(titleGeneratorAgent))
                 .addEdge(START, "title_generator")
-                .addEdge("title_generator", "outline_generator")
-                .addEdge("outline_generator", "content_generator")
+                .addEdge("title_generator", END);
+    }
+
+    /**
+     * 构建阶段2图：大纲生成。
+     */
+    private StateGraph buildPhase2Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("outline_generator", node_async(outlineGeneratorAgent))
+                .addEdge(START, "outline_generator")
+                .addEdge("outline_generator", END);
+    }
+
+    /**
+     * 构建阶段3图：正文生成。
+     */
+    private StateGraph buildPhase3Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("content_generator", node_async(contentGeneratorAgent))
+                .addEdge(START, "content_generator")
                 .addEdge("content_generator", END);
     }
 
-    private Map<String, Object> generateTitles(OverAllState state) {
-        String topic = getRequiredText(state, KEY_TOPIC);
-        String titles = titleGeneratorAgent.generateTitles(topic);
-        return Map.of(KEY_TITLES, titles);
-    }
-
-    private Map<String, Object> generateOutline(OverAllState state) {
-        String topic = getRequiredText(state, KEY_TOPIC);
-        String titles = getRequiredText(state, KEY_TITLES);
-
-        String outline = outlineGeneratorAgent.generateOutline(topic, titles);
-        return Map.of(KEY_OUTLINE, outline);
-    }
-
-    private Map<String, Object> generateContent(OverAllState state) {
-        String topic = getRequiredText(state, KEY_TOPIC);
-        String titles = getRequiredText(state, KEY_TITLES);
-        String outline = getRequiredText(state, KEY_OUTLINE);
-
-        String content = contentGeneratorAgent.generate(topic, titles, outline);
-        return Map.of(KEY_CONTENT, content);
-    }
-
+    /**
+     * 从图状态中读取必填文本。
+     */
     private String getRequiredText(OverAllState state, String key) {
         return state.value(key)
                 .map(Object::toString)
@@ -105,22 +268,59 @@ public class ArticleAgentOrchestrator {
                 .orElseThrow(() -> new IllegalStateException("缺少状态：" + key));
     }
 
+    /**
+     * 配置状态合并策略：同名 key 后写入覆盖前值。
+     */
     private KeyStrategyFactory createKeyStrategyFactory() {
         return () -> {
             HashMap<String, KeyStrategy> strategies = new HashMap<>();
             strategies.put(KEY_TOPIC, new ReplaceStrategy());
+            strategies.put(KEY_STYLE, new ReplaceStrategy());
             strategies.put(KEY_TITLES, new ReplaceStrategy());
             strategies.put(KEY_OUTLINE, new ReplaceStrategy());
             strategies.put(KEY_CONTENT, new ReplaceStrategy());
+            // 大纲 Agent 可以知道用户选了哪个标题
+            strategies.put(KEY_SELECTED_TITLE, new ReplaceStrategy());
             return strategies;
         };
     }
 
-    public record ArticleCreationResult(
-            String topic,
-            String titles,
-            String outline,
-            String content
-    ) {
+    /**
+     * 修正 StateGraph 传递后嵌套对象被转成 LinkedHashMap 的问题。
+     */
+    private ArticleOutline toArticleOutline(Object value) {
+        if (value instanceof ArticleOutline outline) {
+            List<OutlineSection> sections = objectMapper.convertValue(
+                    outline.sections(),
+                    new TypeReference<List<OutlineSection>>() {
+                    }
+            );
+
+            return new ArticleOutline(
+                    outline.selectedMainTitle(),
+                    outline.selectedSubTitle(),
+                    sections
+            );
+        }
+
+        Map<String, Object> outlineMap = objectMapper.convertValue(
+                value,
+                new TypeReference<Map<String, Object>>() {
+                }
+        );
+
+        List<OutlineSection> sections = objectMapper.convertValue(
+                outlineMap.get("sections"),
+                new TypeReference<List<OutlineSection>>() {
+                }
+        );
+
+        return new ArticleOutline(
+                String.valueOf(outlineMap.get("selectedMainTitle")),
+                String.valueOf(outlineMap.get("selectedSubTitle")),
+                sections
+        );
     }
+
+
 }

@@ -33,8 +33,7 @@ public class ModelConfig {
                 .apiKey(apiKey)
                 .baseUrl(baseUrl)
                 .modelName(modelName)
-                // 多智能体
-                //.formatter(new OpenAIMultiAgentFormatter())
+                .formatter(new OpenAIMultiAgentFormatter())
                 .build();
     }
 }

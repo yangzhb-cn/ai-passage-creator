@@ -12,3 +12,8 @@ agentscope:
     api-key: ${DEEPSEEK_API_KEY}
     base-url: ${DEEPSEEK_BASE_URL}
     model-name: ${DEEPSEEK_MODEL}
+  studio:
+    enabled: true
+    url: http://localhost:3000
+    project: ai-passage-creator
+
