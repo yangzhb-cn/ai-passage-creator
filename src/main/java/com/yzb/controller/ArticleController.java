@@ -1,19 +1,16 @@
 package com.yzb.controller;
 
-import com.yzb.agent.ArticleAgentOrchestrator;
 import com.yzb.common.BaseResponse;
 import com.yzb.common.ResultUtils;
+import com.yzb.dto.article.*;
+import com.yzb.dto.image.ImageAnalyzeResult;
+import com.yzb.dto.image.ImageGenerateResult;
+import com.yzb.dto.image.MergeContentResult;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.model.dto.article.ArticleCreationResult;
-import com.yzb.model.dto.article.ArticleGenerateRequest;
-import com.yzb.model.dto.article.ArticleState;
-import com.yzb.model.dto.article.ArticleTitleSelectRequest;
 import com.yzb.service.ArticleAgentService;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import com.yzb.service.image.PexelsService;
+import org.springframework.web.bind.annotation.*;
 
 /**
  * @author yangzhibin
@@ -26,9 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ArticleController {
 
     private final ArticleAgentService articleAgentService;
+    private final PexelsService pexelsService;
 
-    public ArticleController(ArticleAgentService articleAgentService) {
+    public ArticleController(ArticleAgentService articleAgentService,
+                             PexelsService pexelsService) {
         this.articleAgentService = articleAgentService;
+        this.pexelsService = pexelsService;
     }
 
     @PostMapping("/create")
@@ -41,39 +41,97 @@ public class ArticleController {
 
         return ResultUtils.success(result);
     }
+
     /**
      * 生成标题
      */
     @PostMapping("/titles")
-    public BaseResponse<ArticleState> generateTitles(
+    public BaseResponse<TitleGenerateResult> generateTitles(
             @RequestBody(required = false) ArticleGenerateRequest request) {
         ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
 
-        ArticleState result = articleAgentService.generateTitles(request.topic(), request.style());
-        return ResultUtils.success(result);
+        ArticleState state = articleAgentService.generateTitles(request.topic(), request.style());
+        return ResultUtils.success(articleAgentService.buildTitleResult(state));
     }
+
 
     /**
      * 选择标题并生成大纲
      */
     @PostMapping("/outline")
-    public BaseResponse<ArticleState> generateOutline(
+    public BaseResponse<OutlineGenerateResult> generateOutline(
             @RequestBody(required = false) ArticleTitleSelectRequest request) {
         ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
 
-        ArticleState result = articleAgentService.generateOutline(request.taskId(), request.titleIndex());
-        return ResultUtils.success(result);
+        ArticleState state = articleAgentService.generateOutline(request.taskId(), request.titleIndex());
+        return ResultUtils.success(articleAgentService.buildOutlineResult(state));
     }
+
 
     /**
      * 生成内容
      */
     @PostMapping("/content")
-    public BaseResponse<ArticleState> generateContent(
+    public BaseResponse<ContentGenerateResult> generateContent(
             @RequestBody(required = false) ArticleTitleSelectRequest request) {
         ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
 
-        ArticleState result = articleAgentService.generateContent(request.taskId());
+        ArticleState state = articleAgentService.generateContent(request.taskId());
+        return ResultUtils.success(articleAgentService.buildContentResult(state));
+    }
+
+    /**
+     * 分析配图需求。
+     */
+    @PostMapping("/images/analyze")
+    public BaseResponse<ImageAnalyzeResult> analyzeImages(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState state = articleAgentService.analyzeImages(request.taskId());
+        return ResultUtils.success(articleAgentService.buildImageAnalyzeResult(state));
+    }
+
+    /**
+     * 生成真实配图。
+     */
+    @PostMapping("/images/generate")
+    public BaseResponse<ImageGenerateResult> generateImages(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState state = articleAgentService.generateImages(request.taskId());
+        return ResultUtils.success(articleAgentService.buildImageGenerateResult(state));
+    }
+
+    /**
+     * 合并图文内容。
+     */
+    @PostMapping("/content/merge")
+    public BaseResponse<MergeContentResult> mergeContent(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        ArticleState state = articleAgentService.mergeContent(request.taskId());
+        return ResultUtils.success(articleAgentService.buildMergeContentResult(state));
+    }
+
+    /**
+     * 查询文章生成任务状态。
+     */
+    @GetMapping("/{taskId}")
+    public BaseResponse<ArticleState> getArticleState(@PathVariable String taskId) {
+        ArticleState result = articleAgentService.getArticleState(taskId);
         return ResultUtils.success(result);
     }
+
+    /**
+     * 测试 Pexels 图片搜索。
+     */
+    @GetMapping("/images/pexels/test")
+    public BaseResponse<String> testPexels(@RequestParam String keywords) {
+        String imageUrl = pexelsService.searchImage(keywords);
+        return ResultUtils.success(imageUrl);
+    }
+
 }

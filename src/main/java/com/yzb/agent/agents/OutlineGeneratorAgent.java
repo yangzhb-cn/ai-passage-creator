@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.model.dto.article.ArticleOutline;
-import com.yzb.model.dto.article.TitleOption;
+import com.yzb.dto.article.ArticleOutline;
+import com.yzb.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -15,7 +15,6 @@ import io.agentscope.core.model.OpenAIChatModel;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -28,7 +27,6 @@ public class OutlineGeneratorAgent implements NodeAction {
 
     public static final String INPUT_TOPIC = "topic";
     public static final String INPUT_STYLE = "style";
-    public static final String INPUT_TITLES = "titles";
     public static final String OUTPUT_OUTLINE = "outline";
     public static final String INPUT_SELECTED_TITLE = "selectedTitle";
 
@@ -77,29 +75,29 @@ public class OutlineGeneratorAgent implements NodeAction {
         ReActAgent.Builder builder = ReActAgent.builder()
                 .name("outline_generator")
                 .sysPrompt("""
-                    你是一个中文文章大纲策划助手。
-                    请根据用户选题、文章风格和标题方案，生成一份结构化文章大纲。
-
-                    只输出 JSON 对象，不要 Markdown，不要解释，不要代码块。
-                    JSON 格式必须严格如下：
-                    {
-                      "selectedMainTitle": "选中的主标题",
-                      "selectedSubTitle": "选中的副标题",
-                      "sections": [
+                        你是一个中文文章大纲策划助手。
+                        请根据用户选题、文章风格和标题方案，生成一份结构化文章大纲。
+                        
+                        只输出 JSON 对象，不要 Markdown，不要解释，不要代码块。
+                        JSON 格式必须严格如下：
                         {
-                          "title": "章节标题",
-                          "points": ["写作要点1", "写作要点2"]
+                          "selectedMainTitle": "选中的主标题",
+                          "selectedSubTitle": "选中的副标题",
+                          "sections": [
+                            {
+                              "title": "章节标题",
+                              "points": ["写作要点1", "写作要点2"]
+                            }
+                          ]
                         }
-                      ]
-                    }
-
-                    要求：
-                    1. 必须围绕用户选中的标题生成大纲。
-                    2. 生成 4 到 6 个章节。
-                    3. 每个章节包含 2 到 3 个写作要点。
-                    """)
+                        
+                        要求：
+                        1. 必须围绕用户选中的标题生成大纲。
+                        2. 生成 4 到 6 个章节。
+                        3. 每个章节包含 2 到 3 个写作要点。
+                        """)
                 .model(deepSeekChatModel)
-                .maxIters(3);
+                .maxIters(1);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -112,15 +110,15 @@ public class OutlineGeneratorAgent implements NodeAction {
                 .name("user")
                 .role(MsgRole.USER)
                 .textContent("""
-                    选题：
-                    %s
-            
-                    文章风格：
-                    %s
-            
-                    用户选中的标题：
-                    %s
-                    """.formatted(topic, style == null || style.isBlank() ? "默认" : style, selectedTitle))
+                        选题：
+                        %s
+                        
+                        文章风格：
+                        %s
+                        
+                        用户选中的标题：
+                        %s
+                        """.formatted(topic, style == null || style.isBlank() ? "默认" : style, selectedTitle))
                 .build();
 
         Msg response = agent.call(userMessage).block(Duration.ofSeconds(90));

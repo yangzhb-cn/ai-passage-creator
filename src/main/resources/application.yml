@@ -17,3 +17,5 @@ agentscope:
     url: http://localhost:3000
     project: ai-passage-creator
 
+pexels:
+  api-key: ${PEXELS_API_KEY:}

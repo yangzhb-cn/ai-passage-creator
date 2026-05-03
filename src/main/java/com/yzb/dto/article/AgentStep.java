@@ -1,4 +1,4 @@
-package com.yzb.model.dto.article;
+package com.yzb.dto.article;
 
 import java.util.Map;
 

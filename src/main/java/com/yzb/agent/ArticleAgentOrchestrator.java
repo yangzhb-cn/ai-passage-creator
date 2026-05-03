@@ -6,9 +6,14 @@ import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.agents.ContentGeneratorAgent;
+import com.yzb.agent.agents.ImageAnalyzerAgent;
 import com.yzb.agent.agents.OutlineGeneratorAgent;
 import com.yzb.agent.agents.TitleGeneratorAgent;
-import com.yzb.model.dto.article.*;
+import com.yzb.agent.node.ContentMergerAgent;
+import com.yzb.agent.node.PexelsImageGenerator;
+import com.yzb.dto.article.*;
+import com.yzb.dto.image.ImageRequirement;
+import com.yzb.dto.image.ImageResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -33,14 +38,19 @@ public class ArticleAgentOrchestrator {
     private static final String KEY_TOPIC = "topic";
     private static final String KEY_STYLE = "style";
     private static final String KEY_TITLES = "titles";
+    private static final String KEY_SELECTED_TITLE = "selectedTitle";
     private static final String KEY_OUTLINE = "outline";
     private static final String KEY_CONTENT = "content";
+    private static final String KEY_IMAGE_REQUIREMENTS = "imageRequirements";
+    private static final String KEY_IMAGES = "images";
+    private static final String KEY_FULL_CONTENT = "fullContent";
 
     private final TitleGeneratorAgent titleGeneratorAgent;
     private final OutlineGeneratorAgent outlineGeneratorAgent;
     private final ContentGeneratorAgent contentGeneratorAgent;
-
-    private static final String KEY_SELECTED_TITLE = "selectedTitle";
+    private final ImageAnalyzerAgent imageAnalyzerAgent;
+    private final PexelsImageGenerator pexelsImageGenerator;
+    private final ContentMergerAgent contentMergerAgent;
 
 
     private final ObjectMapper objectMapper;
@@ -48,10 +58,16 @@ public class ArticleAgentOrchestrator {
     public ArticleAgentOrchestrator(TitleGeneratorAgent titleGeneratorAgent,
                                     OutlineGeneratorAgent outlineGeneratorAgent,
                                     ContentGeneratorAgent contentGeneratorAgent,
+                                    ImageAnalyzerAgent imageAnalyzerAgent,
+                                    PexelsImageGenerator pexelsImageGenerator,
+                                    ContentMergerAgent contentMergerAgent,
                                     ObjectMapper objectMapper) {
         this.titleGeneratorAgent = titleGeneratorAgent;
         this.outlineGeneratorAgent = outlineGeneratorAgent;
         this.contentGeneratorAgent = contentGeneratorAgent;
+        this.imageAnalyzerAgent = imageAnalyzerAgent;
+        this.pexelsImageGenerator = pexelsImageGenerator;
+        this.contentMergerAgent = contentMergerAgent;
         this.objectMapper = objectMapper;
     }
 
@@ -111,16 +127,48 @@ public class ArticleAgentOrchestrator {
                         Map.of(
                                 KEY_CONTENT, articleState.getContent()
                         )
+                ),
+                new AgentStep(
+                        "image_analyzer",
+                        Map.of(
+                                KEY_CONTENT, articleState.getContent()
+                        ),
+                        Map.of(
+                                KEY_IMAGE_REQUIREMENTS, articleState.getImageRequirements()
+                        )
+                ),
+                new AgentStep(
+                        "pexels_image_generator",
+                        Map.of(
+                                KEY_IMAGE_REQUIREMENTS, articleState.getImageRequirements()
+                        ),
+                        Map.of(
+                                KEY_IMAGES, articleState.getImages()
+                        )
+                ),
+                new AgentStep(
+                        "content_merger",
+                        Map.of(
+                                KEY_CONTENT, articleState.getContent(),
+                                KEY_IMAGES, articleState.getImages()
+                        ),
+                        Map.of(
+                                KEY_FULL_CONTENT, articleState.getFullContent()
+                        )
                 )
         );
 
         return new ArticleCreationResult(
                 articleState.getTopic(),
                 articleState.getStyle(),
+                articleState.getPhase(),
                 steps,
                 articleState.getTitleOptions(),
                 articleState.getOutline(),
-                articleState.getContent()
+                articleState.getContent(),
+                articleState.getImageRequirements(),
+                articleState.getImages(),
+                articleState.getFullContent()
         );
     }
 
@@ -147,7 +195,8 @@ public class ArticleAgentOrchestrator {
             OverAllState state = result.get();
 
             List<TitleOption> titles = state.value(KEY_TITLES)
-                    .map(value -> objectMapper.convertValue(value, new TypeReference<List<TitleOption>>() {}))
+                    .map(value -> objectMapper.convertValue(value, new TypeReference<List<TitleOption>>() {
+                    }))
                     .orElseThrow(() -> new IllegalStateException("缺少状态：" + KEY_TITLES));
 
             articleState.setTitleOptions(titles);
@@ -226,7 +275,101 @@ public class ArticleAgentOrchestrator {
         }
     }
 
+    /**
+     * 阶段4：根据正文分析配图需求。
+     */
+    public void executePhase4AnalyzeImages(ArticleState articleState) {
+        log.info("阶段4：开始分析配图需求, taskId={}", articleState.getTaskId());
 
+        try {
+            StateGraph graph = buildPhase4Graph();
+            CompiledGraph compiledGraph = graph.compile();
+
+            Map<String, Object> inputs = new HashMap<>();
+            inputs.put(KEY_CONTENT, articleState.getContent());
+
+            Optional<OverAllState> result = compiledGraph.invoke(inputs);
+            if (result.isEmpty()) {
+                throw new IllegalStateException("配图需求分析失败：没有返回结果");
+            }
+
+            OverAllState state = result.get();
+
+            List<ImageRequirement> imageRequirements = state.value(KEY_IMAGE_REQUIREMENTS)
+                    .map(value -> objectMapper.convertValue(value, new TypeReference<List<ImageRequirement>>() {
+                    }))
+                    .orElseThrow(() -> new IllegalStateException("缺少状态：" + KEY_IMAGE_REQUIREMENTS));
+
+            articleState.setImageRequirements(imageRequirements);
+
+            log.info("阶段4：配图需求分析完成, count={}", imageRequirements.size());
+        } catch (GraphStateException e) {
+            throw new IllegalStateException("阶段4图构建失败", e);
+        }
+    }
+
+    /**
+     * 阶段5：根据配图需求搜索真实图片。
+     */
+    public void executePhase5GenerateImages(ArticleState articleState) {
+        log.info("阶段5：开始生成图片, taskId={}", articleState.getTaskId());
+
+        try {
+            StateGraph graph = buildPhase5Graph();
+            CompiledGraph compiledGraph = graph.compile();
+
+            Map<String, Object> inputs = new HashMap<>();
+            inputs.put(KEY_IMAGE_REQUIREMENTS, articleState.getImageRequirements());
+
+            Optional<OverAllState> result = compiledGraph.invoke(inputs);
+            if (result.isEmpty()) {
+                throw new IllegalStateException("图片生成失败：没有返回结果");
+            }
+
+            OverAllState state = result.get();
+
+            List<ImageResult> images = state.value(KEY_IMAGES)
+                    .map(value -> objectMapper.convertValue(value, new TypeReference<List<ImageResult>>() {
+                    }))
+                    .orElseThrow(() -> new IllegalStateException("缺少状态：" + KEY_IMAGES));
+
+            articleState.setImages(images);
+
+            log.info("阶段5：图片生成完成, count={}", images.size());
+        } catch (GraphStateException e) {
+            throw new IllegalStateException("阶段5图构建失败", e);
+        }
+    }
+
+    /**
+     * 阶段6：合并图文内容。
+     */
+    public void executePhase6MergeContent(ArticleState articleState) {
+        log.info("阶段6：开始合并图文, taskId={}", articleState.getTaskId());
+
+        try {
+            StateGraph graph = buildPhase6Graph();
+            CompiledGraph compiledGraph = graph.compile();
+
+            Map<String, Object> inputs = new HashMap<>();
+            inputs.put(KEY_CONTENT, articleState.getContent());
+            inputs.put(KEY_IMAGES, articleState.getImages());
+
+            Optional<OverAllState> result = compiledGraph.invoke(inputs);
+            if (result.isEmpty()) {
+                throw new IllegalStateException("图文合并失败：没有返回结果");
+            }
+
+            OverAllState state = result.get();
+
+            String fullContent = getRequiredText(state, KEY_FULL_CONTENT);
+            articleState.setFullContent(fullContent);
+
+            log.info("阶段6：图文合并完成, length={}", fullContent.length());
+        } catch (GraphStateException e) {
+            throw new IllegalStateException("阶段6图构建失败", e);
+        }
+    }
 
     /**
      * 构建阶段1图：标题生成。
@@ -259,6 +402,36 @@ public class ArticleAgentOrchestrator {
     }
 
     /**
+     * 构建阶段4图：配图需求分析。
+     */
+    private StateGraph buildPhase4Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("image_analyzer", node_async(imageAnalyzerAgent))
+                .addEdge(START, "image_analyzer")
+                .addEdge("image_analyzer", END);
+    }
+
+    /**
+     * 构建阶段5图：Pexels 图片搜索。
+     */
+    private StateGraph buildPhase5Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("pexels_image_generator", node_async(pexelsImageGenerator))
+                .addEdge(START, "pexels_image_generator")
+                .addEdge("pexels_image_generator", END);
+    }
+
+    /**
+     * 构建阶段6图：图文合并。
+     */
+    private StateGraph buildPhase6Graph() throws GraphStateException {
+        return new StateGraph(createKeyStrategyFactory())
+                .addNode("content_merger", node_async(contentMergerAgent))
+                .addEdge(START, "content_merger")
+                .addEdge("content_merger", END);
+    }
+
+    /**
      * 从图状态中读取必填文本。
      */
     private String getRequiredText(OverAllState state, String key) {
@@ -281,6 +454,9 @@ public class ArticleAgentOrchestrator {
             strategies.put(KEY_CONTENT, new ReplaceStrategy());
             // 大纲 Agent 可以知道用户选了哪个标题
             strategies.put(KEY_SELECTED_TITLE, new ReplaceStrategy());
+            strategies.put(KEY_IMAGE_REQUIREMENTS, new ReplaceStrategy());
+            strategies.put(KEY_IMAGES, new ReplaceStrategy());
+
             return strategies;
         };
     }

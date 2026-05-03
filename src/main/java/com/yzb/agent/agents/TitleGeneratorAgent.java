@@ -2,12 +2,13 @@ package com.yzb.agent.agents;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.model.dto.article.TitleOption;
+import com.yzb.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -68,21 +69,39 @@ public class TitleGeneratorAgent implements NodeAction {
         ReActAgent.Builder builder = ReActAgent.builder()
                 .name("title_generator")
                 .sysPrompt("""
-                    你是一个中文爆款文章标题策划助手。
-                    根据用户给出的选题和文章风格，生成 5 个标题方案。
-
-                    只输出 JSON 数组，不要 Markdown，不要解释，不要代码块。
-                    JSON 格式必须严格如下：
-                    [
-                      {
-                        "mainTitle": "主标题",
-                        "subTitle": "副标题",
-                        "reason": "推荐理由"
-                      }
-                    ]
-                    """)
+                        你是一个中文爆款文章标题策划助手。
+                        根据用户给出的选题和文章风格，生成 5 个标题方案。
+                        
+                        只输出 JSON 数组。
+                        不要输出 Markdown。
+                        不要输出解释。
+                        不要输出代码块。
+                        不要在 JSON 前后添加任何文字。
+                        
+                        数组必须包含 5 个对象。
+                        每个对象必须包含且只能包含以下 3 个字段：
+                        - mainTitle
+                        - subTitle
+                        - reason
+                        
+                        JSON 格式必须严格如下：
+                        [
+                          {
+                            "mainTitle": "主标题",
+                            "subTitle": "副标题",
+                            "reason": "推荐理由"
+                          }
+                        ]
+                        
+                        注意：
+                        1. mainTitle 只放主标题，不要放推荐理由。
+                        2. subTitle 只放副标题。
+                        3. reason 只放推荐理由。
+                        4. 字段值中禁止使用英文双引号 "。
+                        5. 如果需要强调词语，请使用中文书名号《》或单引号，不要使用双引号。
+                        """)
                 .model(deepSeekChatModel)
-                .maxIters(3);
+                .maxIters(1);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -95,9 +114,9 @@ public class TitleGeneratorAgent implements NodeAction {
                 .name("user")
                 .role(MsgRole.USER)
                 .textContent("""
-                    选题：%s
-                    文章风格：%s
-                    """.formatted(topic, style == null || style.isBlank() ? "默认" : style))
+                        选题：%s
+                        文章风格：%s
+                        """.formatted(topic, style == null || style.isBlank() ? "默认" : style))
                 .build();
 
         Msg response = agent.call(userMessage).block(Duration.ofSeconds(90));
@@ -107,10 +126,38 @@ public class TitleGeneratorAgent implements NodeAction {
         String content = response.getTextContent();
         ThrowUtils.throwIf(content == null || content.isBlank(), ErrorCode.OPERATION_ERROR, "标题生成失败：模型返回为空");
 
+        List<TitleOption> titles = null;
         try {
-            return objectMapper.readValue(content, new TypeReference<List<TitleOption>>() {});
+            titles = objectMapper.readValue(content, new TypeReference<List<TitleOption>>() {
+            });
         } catch (Exception e) {
             throw new IllegalStateException("标题生成失败：模型返回的不是合法 JSON，原始内容：" + content, e);
+        }
+
+        validateTitleOptions(titles);
+        return titles;
+    }
+
+    /**
+     * 校验标题生成结果是否完整。
+     */
+    private void validateTitleOptions(List<TitleOption> titles) {
+        ThrowUtils.throwIf(titles == null || titles.size() != 5,
+                ErrorCode.OPERATION_ERROR,
+                "标题生成失败：必须生成 5 个标题");
+
+        for (TitleOption title : titles) {
+            ThrowUtils.throwIf(title.mainTitle() == null || title.mainTitle().isBlank(),
+                    ErrorCode.OPERATION_ERROR,
+                    "标题生成失败：mainTitle 不能为空");
+
+            ThrowUtils.throwIf(title.subTitle() == null || title.subTitle().isBlank(),
+                    ErrorCode.OPERATION_ERROR,
+                    "标题生成失败：subTitle 不能为空");
+
+            ThrowUtils.throwIf(title.reason() == null || title.reason().isBlank(),
+                    ErrorCode.OPERATION_ERROR,
+                    "标题生成失败：reason 不能为空");
         }
     }
 }

@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.model.dto.article.ArticleOutline;
-import com.yzb.model.dto.article.TitleOption;
+import com.yzb.dto.article.ArticleOutline;
+import com.yzb.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -15,7 +15,6 @@ import io.agentscope.core.model.OpenAIChatModel;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -64,7 +63,7 @@ public class ContentGeneratorAgent implements NodeAction {
 
 
         ArticleOutline outline = state.value(INPUT_OUTLINE)
-                .map(value -> (ArticleOutline) value)
+                .map(value -> objectMapper.convertValue(value, ArticleOutline.class))
                 .orElseThrow(() -> new IllegalArgumentException("缺少 outline 参数"));
 
         String content = generate(topic, style, selectedTitle, outline);
@@ -82,18 +81,18 @@ public class ContentGeneratorAgent implements NodeAction {
         ReActAgent.Builder builder = ReActAgent.builder()
                 .name("content_generator")
                 .sysPrompt("""
-                    你是一个中文文章创作助手。
-                    请根据用户选题、文章风格、标题方案和文章大纲，生成一篇结构清晰的 Markdown 文章。
-                    要求：
-                    1. 使用大纲中选定的主标题作为文章标题。
-                    2. 开头有导语。
-                    3. 正文分节清晰。
-                    4. 结尾有总结。
-                    5. 不要生成图片。
-                    6. 不要编造数据来源。
-                    """)
+                        你是一个中文文章创作助手。
+                        请根据用户选题、文章风格、用户选中的标题和文章大纲，生成一篇结构清晰的 Markdown 文章。
+                        要求：
+                        1. 使用大纲中选定的主标题作为文章标题。
+                        2. 开头有导语。
+                        3. 正文分节清晰。
+                        4. 结尾有总结。
+                        5. 不要生成图片。
+                        6. 不要编造数据来源。
+                        """)
                 .model(deepSeekChatModel)
-                .maxIters(3);
+                .maxIters(1);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -106,18 +105,19 @@ public class ContentGeneratorAgent implements NodeAction {
                 .name("user")
                 .role(MsgRole.USER)
                 .textContent("""
-                        用户选中的标题：
-                        %s
+                           选题：
+                           %s
                         
-                        文章风格：
-                        %s
+                           文章风格：
+                           %s
                         
-                        标题方案：
-                        %s
+                           用户选中的标题：
+                           %s
                         
-                        文章大纲：
-                        %s
+                           文章大纲：
+                           %s
                         """.formatted(topic, style.isBlank() ? "默认" : style, selectedTitle, outline))
+
                 .build();
 
         Msg response = agent.call(userMessage).block(Duration.ofSeconds(120));

@@ -1,18 +1,19 @@
-package com.yzb.model.dto.article;
+package com.yzb.dto.article;
 
-/**
- * @author yangzhibin
- * @date 2026/5/3 05:39
- * @description
- */
 
+
+import com.yzb.dto.image.ImageRequirement;
+import com.yzb.dto.image.ImageResult;
+import com.yzb.enums.ArticlePhaseEnum;
 import lombok.Data;
 
 import java.io.Serializable;
 import java.util.List;
 
 /**
- * 文章生成状态：在多个 Agent 之间传递数据。
+ * @author yangzhibin
+ * @date 2026/5/3 05:39
+ * @description 文章生成状态：在多个 Agent 之间传递数据。
  */
 @Data
 public class ArticleState implements Serializable {
@@ -33,6 +34,11 @@ public class ArticleState implements Serializable {
     private String style;
 
     /**
+     * 当前生成阶段。
+     */
+    private ArticlePhaseEnum phase;
+
+    /**
      * 标题 Agent 输出的标题方案。
      */
     private List<TitleOption> titleOptions;
@@ -51,4 +57,19 @@ public class ArticleState implements Serializable {
      * 正文 Agent 输出的文章内容。
      */
     private String content;
+
+    /**
+     * 配图需求列表。
+     */
+    private List<ImageRequirement> imageRequirements;
+
+    /**
+     * 配图结果列表。
+     */
+    private List<ImageResult> images;
+
+    /**
+     * 合并配图后的完整图文内容。
+     */
+    private String fullContent;
 }
