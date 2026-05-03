@@ -1,4 +1,4 @@
-package com.yzb.dto.image;
+package com.yzb.model.dto.image;
 
 import com.yzb.enums.ArticlePhaseEnum;
 

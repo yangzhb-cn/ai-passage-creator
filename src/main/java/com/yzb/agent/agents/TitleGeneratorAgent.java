@@ -2,13 +2,12 @@ package com.yzb.agent.agents;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.dto.article.TitleOption;
+import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -94,11 +93,12 @@ public class TitleGeneratorAgent implements NodeAction {
                         ]
                         
                         注意：
-                        1. mainTitle 只放主标题，不要放推荐理由。
-                        2. subTitle 只放副标题。
-                        3. reason 只放推荐理由。
-                        4. 字段值中禁止使用英文双引号 "。
-                        5. 如果需要强调词语，请使用中文书名号《》或单引号，不要使用双引号。
+                        1. 只返回 JSON，不要解释。
+                        2. 不要返回 Markdown。
+                        3. 不要使用 ```json 代码块。
+                        4. 所有字符串内容内部禁止使用英文双引号 "。
+                        5. 如果需要强调词语，请使用《》或‘’。
+                        6. JSON 必须能被 Jackson ObjectMapper 直接解析。
                         """)
                 .model(deepSeekChatModel)
                 .maxIters(1);

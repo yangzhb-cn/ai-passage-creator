@@ -1,10 +1,10 @@
 package com.yzb.service;
 
 import com.yzb.agent.ArticleAgentOrchestrator;
-import com.yzb.dto.article.*;
-import com.yzb.dto.image.ImageAnalyzeResult;
-import com.yzb.dto.image.ImageGenerateResult;
-import com.yzb.dto.image.MergeContentResult;
+import com.yzb.model.dto.article.*;
+import com.yzb.model.dto.image.ImageAnalyzeResult;
+import com.yzb.model.dto.image.ImageGenerateResult;
+import com.yzb.model.dto.image.MergeContentResult;
 import com.yzb.enums.ArticlePhaseEnum;
 import com.yzb.exception.BusinessException;
 import com.yzb.exception.ErrorCode;

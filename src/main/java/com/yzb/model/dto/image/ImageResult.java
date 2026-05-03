@@ -1,4 +1,4 @@
-package com.yzb.dto.image;
+package com.yzb.model.dto.image;
 
 import java.util.List;
 
@@ -10,6 +10,7 @@ import java.util.List;
 public record ImageResult(
         Integer position,
         String sectionTitle,
+        String imageSource,
         String url,
         String description
 ) {

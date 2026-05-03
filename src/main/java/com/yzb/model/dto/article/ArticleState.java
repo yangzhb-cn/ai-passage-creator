@@ -1,9 +1,9 @@
-package com.yzb.dto.article;
+package com.yzb.model.dto.article;
 
 
 
-import com.yzb.dto.image.ImageRequirement;
-import com.yzb.dto.image.ImageResult;
+import com.yzb.model.dto.image.ImageRequirement;
+import com.yzb.model.dto.image.ImageResult;
 import com.yzb.enums.ArticlePhaseEnum;
 import lombok.Data;
 

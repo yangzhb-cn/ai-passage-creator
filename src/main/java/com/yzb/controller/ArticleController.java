@@ -2,10 +2,10 @@ package com.yzb.controller;
 
 import com.yzb.common.BaseResponse;
 import com.yzb.common.ResultUtils;
-import com.yzb.dto.article.*;
-import com.yzb.dto.image.ImageAnalyzeResult;
-import com.yzb.dto.image.ImageGenerateResult;
-import com.yzb.dto.image.MergeContentResult;
+import com.yzb.model.dto.article.*;
+import com.yzb.model.dto.image.ImageAnalyzeResult;
+import com.yzb.model.dto.image.ImageGenerateResult;
+import com.yzb.model.dto.image.MergeContentResult;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.service.ArticleAgentService;

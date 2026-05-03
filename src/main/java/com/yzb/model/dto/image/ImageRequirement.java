@@ -1,4 +1,4 @@
-package com.yzb.dto.image;
+package com.yzb.model.dto.image;
 
 /**
  * @author yangzhibin
@@ -9,6 +9,7 @@ public record ImageRequirement(
         Integer position,
         String sectionTitle,
         String imageType,
+        String imageSource,
         String keywords,
         String description
 ) {

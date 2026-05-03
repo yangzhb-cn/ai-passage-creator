@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
-import com.yzb.dto.article.ArticleOutline;
-import com.yzb.dto.article.TitleOption;
+import com.yzb.model.dto.article.ArticleOutline;
+import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -95,6 +95,13 @@ public class OutlineGeneratorAgent implements NodeAction {
                         1. 必须围绕用户选中的标题生成大纲。
                         2. 生成 4 到 6 个章节。
                         3. 每个章节包含 2 到 3 个写作要点。
+                        4. 只返回 JSON，不要解释。
+                        5. 不要返回 Markdown。
+                        6. 不要使用 ```json 代码块。
+                        7. 不要在 JSON 前后添加任何文字。
+                        8. 所有字符串内容内部禁止使用英文双引号 "。
+                        9. 如果需要强调词语，请使用《》或‘’。
+                        10. JSON 必须能被 Jackson ObjectMapper 直接解析。
                         """)
                 .model(deepSeekChatModel)
                 .maxIters(1);

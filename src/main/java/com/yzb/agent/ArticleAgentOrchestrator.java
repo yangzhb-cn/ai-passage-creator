@@ -9,11 +9,11 @@ import com.yzb.agent.agents.ContentGeneratorAgent;
 import com.yzb.agent.agents.ImageAnalyzerAgent;
 import com.yzb.agent.agents.OutlineGeneratorAgent;
 import com.yzb.agent.agents.TitleGeneratorAgent;
-import com.yzb.agent.node.ContentMergerAgent;
+import com.yzb.agent.agents.ContentMergerAgent;
 import com.yzb.agent.node.PexelsImageGenerator;
-import com.yzb.dto.article.*;
-import com.yzb.dto.image.ImageRequirement;
-import com.yzb.dto.image.ImageResult;
+import com.yzb.model.dto.article.*;
+import com.yzb.model.dto.image.ImageRequirement;
+import com.yzb.model.dto.image.ImageResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -456,6 +456,7 @@ public class ArticleAgentOrchestrator {
             strategies.put(KEY_SELECTED_TITLE, new ReplaceStrategy());
             strategies.put(KEY_IMAGE_REQUIREMENTS, new ReplaceStrategy());
             strategies.put(KEY_IMAGES, new ReplaceStrategy());
+            strategies.put(KEY_FULL_CONTENT, new ReplaceStrategy());
 
             return strategies;
         };

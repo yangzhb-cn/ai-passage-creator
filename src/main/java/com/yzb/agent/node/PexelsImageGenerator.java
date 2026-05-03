@@ -4,8 +4,9 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yzb.dto.image.ImageRequirement;
-import com.yzb.dto.image.ImageResult;
+import com.yzb.model.dto.image.ImageRequirement;
+import com.yzb.model.dto.image.ImageResult;
+import com.yzb.enums.ImageMethodEnum;
 import com.yzb.service.image.PexelsService;
 import org.springframework.stereotype.Component;
 
@@ -39,21 +40,39 @@ public class PexelsImageGenerator implements NodeAction {
                 .orElseThrow(() -> new IllegalArgumentException("缺少 imageRequirements 参数"));
 
         List<ImageResult> images = requirements.stream()
-                .map(requirement -> {
-                    String url = pexelsService.searchImage(requirement.keywords());
-                    if (url == null || url.isBlank()) {
-                        url = "https://picsum.photos/1200/800?random=" + requirement.position();
-                    }
-
-                    return new ImageResult(
-                            requirement.position(),
-                            requirement.sectionTitle(),
-                            url,
-                            requirement.description()
-                    );
-                })
+                .map(this::generateImage)
                 .toList();
 
         return Map.of(OUTPUT_IMAGES, images);
+    }
+
+    /**
+     * 根据配图需求生成一张图片。
+     */
+    private ImageResult generateImage(ImageRequirement requirement) {
+        ImageMethodEnum method = ImageMethodEnum.getByValue(requirement.imageSource());
+        if (method == null) {
+            method = ImageMethodEnum.getDefaultMethod();
+        }
+
+        String url = null;
+        ImageMethodEnum finalMethod = method;
+
+        if (method == ImageMethodEnum.PEXELS) {
+            url = pexelsService.searchImage(requirement.keywords());
+        }
+
+        if (url == null || url.isBlank()) {
+            url = "https://picsum.photos/1200/800?random=" + requirement.position();
+            finalMethod = ImageMethodEnum.getFallbackMethod();
+        }
+
+        return new ImageResult(
+                requirement.position(),
+                requirement.sectionTitle(),
+                finalMethod.getValue(),
+                url,
+                requirement.description()
+        );
     }
 }
