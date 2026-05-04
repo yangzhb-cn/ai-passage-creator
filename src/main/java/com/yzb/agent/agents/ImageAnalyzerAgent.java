@@ -2,8 +2,11 @@ package com.yzb.agent.agents;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.model.dto.image.ImageRequirement;
+import com.yzb.model.dto.image.ImageRequirementOutput;
 import com.yzb.model.dto.image.ImageRequirementsOutput;
 import com.yzb.enums.ImageMethodEnum;
 import com.yzb.exception.ErrorCode;
@@ -32,11 +35,14 @@ public class ImageAnalyzerAgent implements NodeAction {
 
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
+    private final ObjectMapper objectMapper;
 
     public ImageAnalyzerAgent(OpenAIChatModel deepSeekChatModel,
-                              StudioHookFactory studioHookFactory) {
+                              StudioHookFactory studioHookFactory,
+                              ObjectMapper objectMapper) {
         this.deepSeekChatModel = deepSeekChatModel;
         this.studioHookFactory = studioHookFactory;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -66,6 +72,25 @@ public class ImageAnalyzerAgent implements NodeAction {
                         你是一个文章配图策划助手。
                         请根据用户给出的文章正文，分析适合插入的配图需求。
                         
+                        如果结构化输出工具没有生效，你也必须只返回 JSON 对象。
+                        不要返回 Markdown。
+                        不要解释。
+                        不要使用代码块。
+                        
+                        JSON 格式如下：
+                        {
+                          "imageRequirements": [
+                            {
+                              "position": 1,
+                              "sectionTitle": "章节标题",
+                              "imageType": "illustration",
+                              "imageSource": "PEXELS",
+                              "keywords": "AI office productivity",
+                              "description": "展示 AI 辅助办公的场景图"
+                            }
+                          ]
+                        }
+                        
                         要求：
                         1. position 从 1 开始递增。
                         2. sectionTitle 对应正文里的章节。
@@ -73,10 +98,11 @@ public class ImageAnalyzerAgent implements NodeAction {
                         4. keywords 用英文关键词，方便后面接图库或生图。
                         5. imageSource 当前必须固定为 PEXELS。
                         6. 生成 3 到 5 个配图需求。
-                        """)
+                        7. 如果没有成功调用结构化输出工具，请返回包含 imageRequirements 字段的 JSON 对象。
+                """)
                 .model(deepSeekChatModel)
-                .structuredOutputReminder(StructuredOutputReminder.PROMPT)
-                .maxIters(1);
+                .structuredOutputReminder(StructuredOutputReminder.TOOL_CHOICE)
+                .maxIters(2);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -97,7 +123,7 @@ public class ImageAnalyzerAgent implements NodeAction {
         Msg response = agent.call(userMessage, ImageRequirementsOutput.class).block(Duration.ofSeconds(90));
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "配图需求分析失败：模型没有返回内容");
 
-        ImageRequirementsOutput output = response.getStructuredData(ImageRequirementsOutput.class);
+        ImageRequirementsOutput output = getImageRequirementsOutput(response);
         ThrowUtils.throwIf(output == null || output.imageRequirements == null,
                 ErrorCode.OPERATION_ERROR,
                 "配图需求分析失败：结构化输出为空");
@@ -114,6 +140,52 @@ public class ImageAnalyzerAgent implements NodeAction {
                 .toList();
         validateImageRequirements(requirements);
         return requirements;
+    }
+
+    /**
+     * 优先读取 AgentScope 结构化输出；没有 metadata 时回退解析文本 JSON。
+     */
+    private ImageRequirementsOutput getImageRequirementsOutput(Msg response) {
+        if (response.hasStructuredData()) {
+            return response.getStructuredData(ImageRequirementsOutput.class);
+        }
+
+        String content = cleanJsonText(response.getTextContent());
+        ThrowUtils.throwIf(content == null || content.isBlank(),
+                ErrorCode.OPERATION_ERROR,
+                "配图需求分析失败：模型返回为空");
+
+        try {
+            return objectMapper.readValue(content, ImageRequirementsOutput.class);
+        } catch (Exception ignored) {
+            try {
+                List<ImageRequirementOutput> imageRequirements = objectMapper.readValue(
+                        content,
+                        new TypeReference<List<ImageRequirementOutput>>() {
+                        }
+                );
+                ImageRequirementsOutput output = new ImageRequirementsOutput();
+                output.imageRequirements = imageRequirements;
+                return output;
+            } catch (Exception e) {
+                throw new IllegalStateException("配图需求分析失败：模型没有返回可解析的结构化结果，原始内容：" + content, e);
+            }
+        }
+    }
+
+    /**
+     * 去掉模型可能包裹的 Markdown 代码块。
+     */
+    private String cleanJsonText(String content) {
+        if (content == null) {
+            return null;
+        }
+
+        return content.trim()
+                .replaceFirst("^```json\\s*", "")
+                .replaceFirst("^```\\s*", "")
+                .replaceFirst("\\s*```$", "")
+                .trim();
     }
 
     /**

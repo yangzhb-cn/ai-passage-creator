@@ -2,9 +2,12 @@ package com.yzb.agent.agents;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
+import com.yzb.model.dto.article.TitleOptionOutput;
 import com.yzb.model.dto.article.TitleOption;
 import com.yzb.model.dto.article.TitleOptionsOutput;
 import io.agentscope.core.ReActAgent;
@@ -32,11 +35,14 @@ public class TitleGeneratorAgent implements NodeAction {
 
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
+    private final ObjectMapper objectMapper;
 
     public TitleGeneratorAgent(StudioHookFactory studioHookFactory,
-                               OpenAIChatModel deepSeekChatModel) {
+                               OpenAIChatModel deepSeekChatModel,
+                               ObjectMapper objectMapper) {
         this.studioHookFactory = studioHookFactory;
         this.deepSeekChatModel = deepSeekChatModel;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -74,10 +80,11 @@ public class TitleGeneratorAgent implements NodeAction {
                         3. mainTitle 是主标题。
                         4. subTitle 是副标题。
                         5. reason 是推荐理由。
-                        """)
+                        6. 如果没有成功调用结构化输出工具，请返回包含 titles 字段的 JSON 对象。
+                """)
                 .model(deepSeekChatModel)
-                .structuredOutputReminder(StructuredOutputReminder.PROMPT)
-                .maxIters(1);
+                .structuredOutputReminder(StructuredOutputReminder.TOOL_CHOICE)
+                .maxIters(2);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -99,7 +106,7 @@ public class TitleGeneratorAgent implements NodeAction {
 
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "标题生成失败：模型没有返回内容");
 
-        TitleOptionsOutput output = response.getStructuredData(TitleOptionsOutput.class);
+        TitleOptionsOutput output = getTitleOptionsOutput(response);
         ThrowUtils.throwIf(output == null || output.titles == null,
                 ErrorCode.OPERATION_ERROR,
                 "标题生成失败：结构化输出为空");
@@ -113,6 +120,52 @@ public class TitleGeneratorAgent implements NodeAction {
                 .toList();
         validateTitleOptions(titles);
         return titles;
+    }
+
+    /**
+     * 优先读取 AgentScope 结构化输出；没有 metadata 时回退解析文本 JSON。
+     */
+    private TitleOptionsOutput getTitleOptionsOutput(Msg response) {
+        if (response.hasStructuredData()) {
+            return response.getStructuredData(TitleOptionsOutput.class);
+        }
+
+        String content = cleanJsonText(response.getTextContent());
+        ThrowUtils.throwIf(content == null || content.isBlank(),
+                ErrorCode.OPERATION_ERROR,
+                "标题生成失败：模型返回为空");
+
+        try {
+            return objectMapper.readValue(content, TitleOptionsOutput.class);
+        } catch (Exception ignored) {
+            try {
+                List<TitleOptionOutput> titles = objectMapper.readValue(
+                        content,
+                        new TypeReference<List<TitleOptionOutput>>() {
+                        }
+                );
+                TitleOptionsOutput output = new TitleOptionsOutput();
+                output.titles = titles;
+                return output;
+            } catch (Exception e) {
+                throw new IllegalStateException("标题生成失败：模型没有返回可解析的结构化结果，原始内容：" + content, e);
+            }
+        }
+    }
+
+    /**
+     * 去掉模型可能包裹的 Markdown 代码块。
+     */
+    private String cleanJsonText(String content) {
+        if (content == null) {
+            return null;
+        }
+
+        return content.trim()
+                .replaceFirst("^```json\\s*", "")
+                .replaceFirst("^```\\s*", "")
+                .replaceFirst("\\s*```$", "")
+                .trim();
     }
 
     /**

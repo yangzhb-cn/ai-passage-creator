@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * @author yangzhibin
@@ -80,6 +81,101 @@ public class ArticleAgentService {
         articleStateMap.put(state.getTaskId(), state);
 
         return articleAgentOrchestrator.buildResult(state);
+    }
+
+    /**
+     * 创建完整文章，并通过 SSE 推送每个阶段的结果。
+     */
+    public ArticleState createArticleStream(String taskId,
+                                            String topic,
+                                            String style,
+                                            Consumer<ArticleSseEvent> eventHandler,
+                                            Consumer<String> contentStreamHandler) {
+        ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
+
+        ArticleState state = new ArticleState();
+        state.setTaskId(taskId);
+        state.setTopic(topic);
+        state.setStyle(style == null ? "" : style);
+        state.setPhase(ArticlePhaseEnum.CREATED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "任务已创建", Map.of("topic", state.getTopic(), "style", state.getStyle()));
+
+        articleAgentOrchestrator.executePhase1GenerateTitles(state);
+        state.setPhase(ArticlePhaseEnum.TITLE_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "标题已生成", buildTitleResult(state));
+
+        ThrowUtils.throwIf(
+                state.getTitleOptions() == null || state.getTitleOptions().isEmpty(),
+                ErrorCode.OPERATION_ERROR,
+                "标题生成失败"
+        );
+        state.setSelectedTitle(state.getTitleOptions().get(0));
+
+        articleAgentOrchestrator.executePhase2GenerateOutline(state);
+        state.setPhase(ArticlePhaseEnum.OUTLINE_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "大纲已生成", buildOutlineResult(state));
+
+        articleAgentOrchestrator.executePhase3GenerateContent(state, contentStreamHandler);
+        state.setPhase(ArticlePhaseEnum.CONTENT_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "正文已生成", buildContentResult(state));
+
+        articleAgentOrchestrator.executePhase4AnalyzeImages(state);
+        state.setPhase(ArticlePhaseEnum.IMAGE_ANALYZED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "配图需求已分析", buildImageAnalyzeResult(state));
+
+        articleAgentOrchestrator.executePhase5GenerateImages(state);
+        state.setPhase(ArticlePhaseEnum.IMAGE_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "真实配图已生成", buildImageGenerateResult(state));
+
+        articleAgentOrchestrator.executePhase6MergeContent(state);
+        state.setPhase(ArticlePhaseEnum.MERGED);
+        articleStateMap.put(state.getTaskId(), state);
+        sendEvent(eventHandler, state, "图文已合并", buildMergeContentResult(state));
+
+        return state;
+    }
+
+    /**
+     * 创建文章并纯文本流式输出正文。只执行到正文阶段，不做配图和图文合并。
+     */
+    public ArticleState createArticleTextStream(String topic,
+                                                String style,
+                                                Consumer<String> contentStreamHandler) {
+        ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
+
+        ArticleState state = new ArticleState();
+        state.setTaskId(String.valueOf(System.currentTimeMillis()));
+        state.setTopic(topic);
+        state.setStyle(style == null ? "" : style);
+        state.setPhase(ArticlePhaseEnum.CREATED);
+        articleStateMap.put(state.getTaskId(), state);
+
+        articleAgentOrchestrator.executePhase1GenerateTitles(state);
+        state.setPhase(ArticlePhaseEnum.TITLE_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+
+        ThrowUtils.throwIf(
+                state.getTitleOptions() == null || state.getTitleOptions().isEmpty(),
+                ErrorCode.OPERATION_ERROR,
+                "标题生成失败"
+        );
+        state.setSelectedTitle(state.getTitleOptions().get(0));
+
+        articleAgentOrchestrator.executePhase2GenerateOutline(state);
+        state.setPhase(ArticlePhaseEnum.OUTLINE_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+
+        articleAgentOrchestrator.executePhase3GenerateContent(state, contentStreamHandler);
+        state.setPhase(ArticlePhaseEnum.CONTENT_GENERATED);
+        articleStateMap.put(state.getTaskId(), state);
+
+        return state;
     }
 
 
@@ -154,6 +250,27 @@ public class ArticleAgentService {
         ThrowUtils.throwIf(state.getOutline() == null, ErrorCode.PARAMS_ERROR, "请先生成大纲");
 
         articleAgentOrchestrator.executePhase3GenerateContent(state);
+        state.setPhase(ArticlePhaseEnum.CONTENT_GENERATED);
+        articleStateMap.put(taskId, state);
+
+        return state;
+    }
+
+    /**
+     * 阶段3：根据已选标题和大纲流式生成正文。
+     */
+    public ArticleState generateContentStream(String taskId, Consumer<String> streamHandler) {
+        ThrowUtils.throwIf(taskId == null || taskId.isBlank(), ErrorCode.PARAMS_ERROR, "taskId 不能为空");
+
+        ArticleState state = articleStateMap.get(taskId);
+        ThrowUtils.throwIf(state == null, ErrorCode.NOT_FOUND_ERROR, "任务不存在");
+
+        checkPhase(state, ArticlePhaseEnum.OUTLINE_GENERATED, "当前任务不能生成正文，请先生成大纲");
+
+        ThrowUtils.throwIf(state.getSelectedTitle() == null, ErrorCode.PARAMS_ERROR, "请先选择标题");
+        ThrowUtils.throwIf(state.getOutline() == null, ErrorCode.PARAMS_ERROR, "请先生成大纲");
+
+        articleAgentOrchestrator.executePhase3GenerateContent(state, streamHandler);
         state.setPhase(ArticlePhaseEnum.CONTENT_GENERATED);
         articleStateMap.put(taskId, state);
 
@@ -327,6 +444,20 @@ public class ArticleAgentService {
         throw new BusinessException(ErrorCode.OPERATION_ERROR, message);
     }
 
+    /**
+     * 推送文章生成阶段事件。
+     */
+    private void sendEvent(Consumer<ArticleSseEvent> eventHandler,
+                           ArticleState state,
+                           String message,
+                           Object data) {
+        eventHandler.accept(new ArticleSseEvent(
+                state.getTaskId(),
+                state.getPhase(),
+                message,
+                data
+        ));
+    }
 
 
 }

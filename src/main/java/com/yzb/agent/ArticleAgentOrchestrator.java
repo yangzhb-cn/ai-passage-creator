@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import static com.alibaba.cloud.ai.graph.StateGraph.END;
 import static com.alibaba.cloud.ai.graph.StateGraph.START;
@@ -273,6 +274,24 @@ public class ArticleAgentOrchestrator {
         } catch (GraphStateException e) {
             throw new IllegalStateException("阶段3图构建失败", e);
         }
+    }
+
+    /**
+     * 阶段3：根据标题和大纲流式生成正文。
+     */
+    public void executePhase3GenerateContent(ArticleState articleState, Consumer<String> streamHandler) {
+        log.info("阶段3：开始流式生成正文, taskId={}", articleState.getTaskId());
+
+        String content = contentGeneratorAgent.generate(
+                articleState.getTopic(),
+                articleState.getStyle(),
+                articleState.getSelectedTitle(),
+                articleState.getOutline(),
+                streamHandler
+        );
+
+        articleState.setContent(content);
+        log.info("阶段3：流式正文生成完成, length={}", content.length());
     }
 
     /**

@@ -9,6 +9,9 @@ import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.ArticleOutline;
 import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
+import io.agentscope.core.agent.Event;
+import io.agentscope.core.agent.EventType;
+import io.agentscope.core.agent.StreamOptions;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.OpenAIChatModel;
@@ -16,6 +19,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * @author yangzhibin
@@ -74,6 +78,17 @@ public class ContentGeneratorAgent implements NodeAction {
      * 调用模型，根据选题、风格、标题方案和大纲生成正文。
      */
     public String generate(String topic, String style, TitleOption selectedTitle, ArticleOutline outline) {
+        return generate(topic, style, selectedTitle, outline, null);
+    }
+
+    /**
+     * 调用模型，根据选题、风格、标题方案和大纲生成正文，并支持流式输出。
+     */
+    public String generate(String topic,
+                           String style,
+                           TitleOption selectedTitle,
+                           ArticleOutline outline,
+                           Consumer<String> streamHandler) {
         ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
         ThrowUtils.throwIf(selectedTitle == null, ErrorCode.PARAMS_ERROR, "selectedTitle 不能为空");
         ThrowUtils.throwIf(outline == null, ErrorCode.PARAMS_ERROR, "outline 不能为空");
@@ -120,6 +135,10 @@ public class ContentGeneratorAgent implements NodeAction {
 
                 .build();
 
+        if (streamHandler != null) {
+            return callAgentWithStream(agent, userMessage, streamHandler);
+        }
+
         Msg response = agent.call(userMessage).block(Duration.ofSeconds(120));
 
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "正文生成失败：模型没有返回内容");
@@ -127,5 +146,55 @@ public class ContentGeneratorAgent implements NodeAction {
         ThrowUtils.throwIf(content == null || content.isBlank(), ErrorCode.OPERATION_ERROR, "正文生成失败：模型返回为空");
 
         return content;
+    }
+
+    /**
+     * 使用 AgentScope stream API 流式生成正文。
+     */
+    private String callAgentWithStream(ReActAgent agent, Msg userMessage, Consumer<String> streamHandler) {
+        StringBuilder contentBuilder = new StringBuilder();
+
+        StreamOptions streamOptions = StreamOptions.builder()
+                .eventTypes(EventType.REASONING, EventType.AGENT_RESULT)
+                .incremental(true)
+                .includeReasoningChunk(true)
+                .includeReasoningResult(false)
+                .includeActingChunk(false)
+                .build();
+
+        agent.stream(userMessage, streamOptions)
+                .doOnNext(event -> handleStreamEvent(event, contentBuilder, streamHandler))
+                .blockLast(Duration.ofSeconds(120));
+
+        String content = contentBuilder.toString();
+        ThrowUtils.throwIf(content.isBlank(), ErrorCode.OPERATION_ERROR, "正文生成失败：模型流式返回为空");
+
+        return content;
+    }
+
+    /**
+     * 处理 AgentScope 流式事件。
+     */
+    private void handleStreamEvent(Event event, StringBuilder contentBuilder, Consumer<String> streamHandler) {
+        if (event == null || event.getMessage() == null) {
+            return;
+        }
+
+        String chunk = event.getMessage().getTextContent();
+        if (chunk == null || chunk.isBlank()) {
+            return;
+        }
+
+        if (event.getType() == EventType.REASONING && !event.isLast()) {
+            contentBuilder.append(chunk);
+            streamHandler.accept(chunk);
+            return;
+        }
+
+        // 如果模型或框架没有返回增量 chunk，使用最终结果兜底。
+        if (event.getType() == EventType.AGENT_RESULT && contentBuilder.isEmpty()) {
+            contentBuilder.append(chunk);
+            streamHandler.accept(chunk);
+        }
     }
 }

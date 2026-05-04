@@ -81,16 +81,34 @@ public class OutlineGeneratorAgent implements NodeAction {
                         你是一个中文文章大纲策划助手。
                         请根据用户选题、文章风格和标题方案，生成一份结构化文章大纲。
                         
+                        如果结构化输出工具没有生效，你也必须只返回 JSON 对象。
+                        不要返回 Markdown。
+                        不要解释。
+                        不要使用代码块。
+                        
+                        JSON 格式如下：
+                        {
+                          "selectedMainTitle": "选中的主标题",
+                          "selectedSubTitle": "选中的副标题",
+                          "sections": [
+                            {
+                              "title": "章节标题",
+                              "points": ["写作要点1", "写作要点2"]
+                            }
+                          ]
+                        }
+                        
                         要求：
                         1. 必须围绕用户选中的标题生成大纲。
                         2. 生成 4 到 6 个章节。
                         3. 每个章节包含 2 到 3 个写作要点。
                         4. selectedMainTitle 使用用户选中的主标题。
                         5. selectedSubTitle 使用用户选中的副标题。
-                        """)
+                        6. 如果没有成功调用结构化输出工具，请返回包含 selectedMainTitle、selectedSubTitle、sections 字段的 JSON 对象。
+                """)
                 .model(deepSeekChatModel)
-                .structuredOutputReminder(StructuredOutputReminder.PROMPT)
-                .maxIters(1);
+                .structuredOutputReminder(StructuredOutputReminder.TOOL_CHOICE)
+                .maxIters(2);
 
         var hook = studioHookFactory.createHook();
         if (hook != null) {
@@ -118,7 +136,7 @@ public class OutlineGeneratorAgent implements NodeAction {
 
         ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "大纲生成失败：模型没有返回内容");
 
-        ArticleOutlineOutput output = response.getStructuredData(ArticleOutlineOutput.class);
+        ArticleOutlineOutput output = getArticleOutlineOutput(response);
         ThrowUtils.throwIf(output == null,
                 ErrorCode.OPERATION_ERROR,
                 "大纲生成失败：结构化输出为空");
@@ -130,5 +148,40 @@ public class OutlineGeneratorAgent implements NodeAction {
                         .map(section -> new OutlineSection(section.title, section.points))
                         .toList()
         );
+    }
+
+    /**
+     * 优先读取 AgentScope 结构化输出；没有 metadata 时回退解析文本 JSON。
+     */
+    private ArticleOutlineOutput getArticleOutlineOutput(Msg response) {
+        if (response.hasStructuredData()) {
+            return response.getStructuredData(ArticleOutlineOutput.class);
+        }
+
+        String content = cleanJsonText(response.getTextContent());
+        ThrowUtils.throwIf(content == null || content.isBlank(),
+                ErrorCode.OPERATION_ERROR,
+                "大纲生成失败：模型返回为空");
+
+        try {
+            return objectMapper.readValue(content, ArticleOutlineOutput.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("大纲生成失败：模型没有返回可解析的结构化结果，原始内容：" + content, e);
+        }
+    }
+
+    /**
+     * 去掉模型可能包裹的 Markdown 代码块。
+     */
+    private String cleanJsonText(String content) {
+        if (content == null) {
+            return null;
+        }
+
+        return content.trim()
+                .replaceFirst("^```json\\s*", "")
+                .replaceFirst("^```\\s*", "")
+                .replaceFirst("\\s*```$", "")
+                .trim();
     }
 }

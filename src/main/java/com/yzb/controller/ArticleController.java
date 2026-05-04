@@ -8,9 +8,16 @@ import com.yzb.model.dto.image.ImageGenerateResult;
 import com.yzb.model.dto.image.MergeContentResult;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
+import com.yzb.manager.SseEmitterManager;
 import com.yzb.service.ArticleAgentService;
 import com.yzb.service.image.PexelsService;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * @author yangzhibin
@@ -24,11 +31,14 @@ public class ArticleController {
 
     private final ArticleAgentService articleAgentService;
     private final PexelsService pexelsService;
+    private final SseEmitterManager sseEmitterManager;
 
     public ArticleController(ArticleAgentService articleAgentService,
-                             PexelsService pexelsService) {
+                             PexelsService pexelsService,
+                             SseEmitterManager sseEmitterManager) {
         this.articleAgentService = articleAgentService;
         this.pexelsService = pexelsService;
+        this.sseEmitterManager = sseEmitterManager;
     }
 
     @PostMapping("/create")
@@ -40,6 +50,59 @@ public class ArticleController {
                 articleAgentService.createArticle(request.topic(), request.style());
 
         return ResultUtils.success(result);
+    }
+
+    /**
+     * 流式创建完整文章。
+     */
+    @PostMapping("/create/stream")
+    public SseEmitter createStream(
+            @RequestBody(required = false) ArticleGenerateRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        String taskId = String.valueOf(System.currentTimeMillis());
+        SseEmitter emitter = sseEmitterManager.createEmitter(taskId);
+
+        new Thread(() -> {
+            try {
+                ArticleState state = articleAgentService.createArticleStream(
+                        taskId,
+                        request.topic(),
+                        request.style(),
+                        event -> sseEmitterManager.send(taskId, "phase", event),
+                        chunk -> sseEmitterManager.send(taskId, "content", chunk)
+                );
+                sseEmitterManager.send(taskId, "complete", articleAgentService.buildMergeContentResult(state));
+            } catch (Exception e) {
+                sseEmitterManager.sendError(taskId, e);
+            } finally {
+                sseEmitterManager.complete(taskId);
+            }
+        }, "article-create-stream-" + taskId).start();
+
+        return emitter;
+    }
+
+    /**
+     * 纯文本流式创建文章正文。
+     */
+    @PostMapping(value = "/create/text-stream", produces = MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8")
+    public StreamingResponseBody createTextStream(
+            @RequestBody(required = false) ArticleGenerateRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        return outputStream -> articleAgentService.createArticleTextStream(
+                request.topic(),
+                request.style(),
+                chunk -> {
+                    try {
+                        outputStream.write(chunk.getBytes(StandardCharsets.UTF_8));
+                        outputStream.flush();
+                    } catch (Exception e) {
+                        throw new UncheckedIOException(new java.io.IOException(e));
+                    }
+                }
+        );
     }
 
     /**
@@ -78,6 +141,34 @@ public class ArticleController {
 
         ArticleState state = articleAgentService.generateContent(request.taskId());
         return ResultUtils.success(articleAgentService.buildContentResult(state));
+    }
+
+    /**
+     * 流式生成内容。
+     */
+    @PostMapping("/content/stream")
+    public SseEmitter generateContentStream(
+            @RequestBody(required = false) ArticleTitleSelectRequest request) {
+        ThrowUtils.throwIf(request == null, ErrorCode.PARAMS_ERROR, "请求体不能为空");
+
+        String taskId = request.taskId();
+        SseEmitter emitter = sseEmitterManager.createEmitter(taskId);
+
+        new Thread(() -> {
+            try {
+                ArticleState state = articleAgentService.generateContentStream(
+                        taskId,
+                        chunk -> sseEmitterManager.send(taskId, "content", chunk)
+                );
+                sseEmitterManager.send(taskId, "complete", articleAgentService.buildContentResult(state));
+            } catch (Exception e) {
+                sseEmitterManager.sendError(taskId, e);
+            } finally {
+                sseEmitterManager.complete(taskId);
+            }
+        }, "content-stream-" + taskId).start();
+
+        return emitter;
     }
 
     /**
