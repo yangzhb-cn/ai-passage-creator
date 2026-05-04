@@ -4,14 +4,13 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
+import com.yzb.agent.support.AgentStreamResult;
+import com.yzb.agent.support.AgentStreamRunner;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.ArticleOutline;
 import com.yzb.model.dto.article.TitleOption;
 import io.agentscope.core.ReActAgent;
-import io.agentscope.core.agent.Event;
-import io.agentscope.core.agent.EventType;
-import io.agentscope.core.agent.StreamOptions;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.OpenAIChatModel;
@@ -38,14 +37,17 @@ public class ContentGeneratorAgent implements NodeAction {
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
     private final ObjectMapper objectMapper;
+    private final AgentStreamRunner agentStreamRunner;
 
     public ContentGeneratorAgent(OpenAIChatModel deepSeekChatModel,
                                  StudioHookFactory studioHookFactory,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 AgentStreamRunner agentStreamRunner) {
         this.deepSeekChatModel = deepSeekChatModel;
         this.studioHookFactory = studioHookFactory;
         // StateGraph 传对象时可能变成 LinkedHashMap，用 objectMapper.convertValue 更稳
         this.objectMapper = objectMapper;
+        this.agentStreamRunner = agentStreamRunner;
     }
 
     /**
@@ -152,49 +154,10 @@ public class ContentGeneratorAgent implements NodeAction {
      * 使用 AgentScope stream API 流式生成正文。
      */
     private String callAgentWithStream(ReActAgent agent, Msg userMessage, Consumer<String> streamHandler) {
-        StringBuilder contentBuilder = new StringBuilder();
-
-        StreamOptions streamOptions = StreamOptions.builder()
-                .eventTypes(EventType.REASONING, EventType.AGENT_RESULT)
-                .incremental(true)
-                .includeReasoningChunk(true)
-                .includeReasoningResult(false)
-                .includeActingChunk(false)
-                .build();
-
-        agent.stream(userMessage, streamOptions)
-                .doOnNext(event -> handleStreamEvent(event, contentBuilder, streamHandler))
-                .blockLast(Duration.ofSeconds(120));
-
-        String content = contentBuilder.toString();
+        AgentStreamResult result = agentStreamRunner.streamText(agent, userMessage, streamHandler);
+        String content = result.content();
         ThrowUtils.throwIf(content.isBlank(), ErrorCode.OPERATION_ERROR, "正文生成失败：模型流式返回为空");
 
         return content;
-    }
-
-    /**
-     * 处理 AgentScope 流式事件。
-     */
-    private void handleStreamEvent(Event event, StringBuilder contentBuilder, Consumer<String> streamHandler) {
-        if (event == null || event.getMessage() == null) {
-            return;
-        }
-
-        String chunk = event.getMessage().getTextContent();
-        if (chunk == null || chunk.isBlank()) {
-            return;
-        }
-
-        if (event.getType() == EventType.REASONING && !event.isLast()) {
-            contentBuilder.append(chunk);
-            streamHandler.accept(chunk);
-            return;
-        }
-
-        // 如果模型或框架没有返回增量 chunk，使用最终结果兜底。
-        if (event.getType() == EventType.AGENT_RESULT && contentBuilder.isEmpty()) {
-            contentBuilder.append(chunk);
-            streamHandler.accept(chunk);
-        }
     }
 }

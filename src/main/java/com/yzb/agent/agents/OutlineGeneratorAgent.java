@@ -4,6 +4,8 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
+import com.yzb.agent.support.AgentStreamResult;
+import com.yzb.agent.support.AgentStreamRunner;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.ArticleOutline;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * @author yangzhibin
@@ -37,13 +40,16 @@ public class OutlineGeneratorAgent implements NodeAction {
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
     private final ObjectMapper objectMapper;
+    private final AgentStreamRunner agentStreamRunner;
 
     public OutlineGeneratorAgent(OpenAIChatModel deepSeekChatModel,
                                  StudioHookFactory studioHookFactory,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 AgentStreamRunner agentStreamRunner) {
         this.deepSeekChatModel = deepSeekChatModel;
         this.studioHookFactory = studioHookFactory;
         this.objectMapper = objectMapper;
+        this.agentStreamRunner = agentStreamRunner;
     }
 
     /**
@@ -72,6 +78,16 @@ public class OutlineGeneratorAgent implements NodeAction {
      * 调用模型，根据选题、风格和标题方案生成结构化大纲。
      */
     public ArticleOutline generateOutline(String topic, String style, TitleOption selectedTitle) {
+        return generateOutline(topic, style, selectedTitle, null);
+    }
+
+    /**
+     * 调用模型，根据选题、风格和标题方案流式生成结构化大纲。
+     */
+    public ArticleOutline generateOutline(String topic,
+                                          String style,
+                                          TitleOption selectedTitle,
+                                          Consumer<String> streamHandler) {
         ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
         ThrowUtils.throwIf(selectedTitle == null, ErrorCode.PARAMS_ERROR, "selectedTitle 不能为空");
 
@@ -132,11 +148,16 @@ public class OutlineGeneratorAgent implements NodeAction {
                         """.formatted(topic, style == null || style.isBlank() ? "默认" : style, selectedTitle))
                 .build();
 
-        Msg response = agent.call(userMessage, ArticleOutlineOutput.class).block(Duration.ofSeconds(90));
+        ArticleOutlineOutput output;
+        if (streamHandler == null) {
+            Msg response = agent.call(userMessage, ArticleOutlineOutput.class).block(Duration.ofSeconds(90));
+            ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "大纲生成失败：模型没有返回内容");
+            output = getArticleOutlineOutput(response, null);
+        } else {
+            AgentStreamResult result = agentStreamRunner.streamText(agent, userMessage, streamHandler);
+            output = getArticleOutlineOutput(result.finalMessage(), result.content());
+        }
 
-        ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "大纲生成失败：模型没有返回内容");
-
-        ArticleOutlineOutput output = getArticleOutlineOutput(response);
         ThrowUtils.throwIf(output == null,
                 ErrorCode.OPERATION_ERROR,
                 "大纲生成失败：结构化输出为空");
@@ -153,12 +174,16 @@ public class OutlineGeneratorAgent implements NodeAction {
     /**
      * 优先读取 AgentScope 结构化输出；没有 metadata 时回退解析文本 JSON。
      */
-    private ArticleOutlineOutput getArticleOutlineOutput(Msg response) {
-        if (response.hasStructuredData()) {
+    private ArticleOutlineOutput getArticleOutlineOutput(Msg response, String fallbackContent) {
+        if (response != null && response.hasStructuredData()) {
             return response.getStructuredData(ArticleOutlineOutput.class);
         }
 
-        String content = cleanJsonText(response.getTextContent());
+        String content = fallbackContent;
+        if ((content == null || content.isBlank()) && response != null) {
+            content = response.getTextContent();
+        }
+        content = cleanJsonText(content);
         ThrowUtils.throwIf(content == null || content.isBlank(),
                 ErrorCode.OPERATION_ERROR,
                 "大纲生成失败：模型返回为空");

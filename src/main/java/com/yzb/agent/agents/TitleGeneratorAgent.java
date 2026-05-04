@@ -5,6 +5,8 @@ import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
+import com.yzb.agent.support.AgentStreamResult;
+import com.yzb.agent.support.AgentStreamRunner;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
 import com.yzb.model.dto.article.TitleOptionOutput;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * @author yangzhibin
@@ -36,13 +39,16 @@ public class TitleGeneratorAgent implements NodeAction {
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
     private final ObjectMapper objectMapper;
+    private final AgentStreamRunner agentStreamRunner;
 
     public TitleGeneratorAgent(StudioHookFactory studioHookFactory,
                                OpenAIChatModel deepSeekChatModel,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper,
+                               AgentStreamRunner agentStreamRunner) {
         this.studioHookFactory = studioHookFactory;
         this.deepSeekChatModel = deepSeekChatModel;
         this.objectMapper = objectMapper;
+        this.agentStreamRunner = agentStreamRunner;
     }
 
     /**
@@ -66,6 +72,13 @@ public class TitleGeneratorAgent implements NodeAction {
      * 调用模型，根据选题和风格生成标题方案。
      */
     public List<TitleOption> generateTitles(String topic, String style) {
+        return generateTitles(topic, style, null);
+    }
+
+    /**
+     * 调用模型，根据选题和风格流式生成标题方案。
+     */
+    public List<TitleOption> generateTitles(String topic, String style, Consumer<String> streamHandler) {
         ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
 
         ReActAgent.Builder builder = ReActAgent.builder()
@@ -102,11 +115,16 @@ public class TitleGeneratorAgent implements NodeAction {
                         """.formatted(topic, style == null || style.isBlank() ? "默认" : style))
                 .build();
 
-        Msg response = agent.call(userMessage, TitleOptionsOutput.class).block(Duration.ofSeconds(90));
+        TitleOptionsOutput output;
+        if (streamHandler == null) {
+            Msg response = agent.call(userMessage, TitleOptionsOutput.class).block(Duration.ofSeconds(90));
+            ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "标题生成失败：模型没有返回内容");
+            output = getTitleOptionsOutput(response, null);
+        } else {
+            AgentStreamResult result = agentStreamRunner.streamText(agent, userMessage, streamHandler);
+            output = getTitleOptionsOutput(result.finalMessage(), result.content());
+        }
 
-        ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "标题生成失败：模型没有返回内容");
-
-        TitleOptionsOutput output = getTitleOptionsOutput(response);
         ThrowUtils.throwIf(output == null || output.titles == null,
                 ErrorCode.OPERATION_ERROR,
                 "标题生成失败：结构化输出为空");
@@ -125,12 +143,16 @@ public class TitleGeneratorAgent implements NodeAction {
     /**
      * 优先读取 AgentScope 结构化输出；没有 metadata 时回退解析文本 JSON。
      */
-    private TitleOptionsOutput getTitleOptionsOutput(Msg response) {
-        if (response.hasStructuredData()) {
+    private TitleOptionsOutput getTitleOptionsOutput(Msg response, String fallbackContent) {
+        if (response != null && response.hasStructuredData()) {
             return response.getStructuredData(TitleOptionsOutput.class);
         }
 
-        String content = cleanJsonText(response.getTextContent());
+        String content = fallbackContent;
+        if ((content == null || content.isBlank()) && response != null) {
+            content = response.getTextContent();
+        }
+        content = cleanJsonText(content);
         ThrowUtils.throwIf(content == null || content.isBlank(),
                 ErrorCode.OPERATION_ERROR,
                 "标题生成失败：模型返回为空");

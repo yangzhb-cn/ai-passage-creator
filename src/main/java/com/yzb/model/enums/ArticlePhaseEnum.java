@@ -1,4 +1,4 @@
-package com.yzb.enums;
+package com.yzb.model.enums;
 
 /**
  * @author yangzhibin

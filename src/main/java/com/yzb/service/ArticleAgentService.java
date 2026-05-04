@@ -5,7 +5,7 @@ import com.yzb.model.dto.article.*;
 import com.yzb.model.dto.image.ImageAnalyzeResult;
 import com.yzb.model.dto.image.ImageGenerateResult;
 import com.yzb.model.dto.image.MergeContentResult;
-import com.yzb.enums.ArticlePhaseEnum;
+import com.yzb.model.enums.ArticlePhaseEnum;
 import com.yzb.exception.BusinessException;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
@@ -90,7 +90,11 @@ public class ArticleAgentService {
                                             String topic,
                                             String style,
                                             Consumer<ArticleSseEvent> eventHandler,
-                                            Consumer<String> contentStreamHandler) {
+                                            Consumer<String> titleStreamHandler,
+                                            Consumer<String> outlineStreamHandler,
+                                            Consumer<String> contentStreamHandler,
+                                            Consumer<String> imageAnalyzeStreamHandler,
+                                            Consumer<String> mergeStreamHandler) {
         ThrowUtils.throwIf(topic == null || topic.isBlank(), ErrorCode.PARAMS_ERROR, "topic 不能为空");
 
         ArticleState state = new ArticleState();
@@ -101,7 +105,7 @@ public class ArticleAgentService {
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "任务已创建", Map.of("topic", state.getTopic(), "style", state.getStyle()));
 
-        articleAgentOrchestrator.executePhase1GenerateTitles(state);
+        articleAgentOrchestrator.executePhase1GenerateTitles(state, titleStreamHandler);
         state.setPhase(ArticlePhaseEnum.TITLE_GENERATED);
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "标题已生成", buildTitleResult(state));
@@ -113,7 +117,7 @@ public class ArticleAgentService {
         );
         state.setSelectedTitle(state.getTitleOptions().get(0));
 
-        articleAgentOrchestrator.executePhase2GenerateOutline(state);
+        articleAgentOrchestrator.executePhase2GenerateOutline(state, outlineStreamHandler);
         state.setPhase(ArticlePhaseEnum.OUTLINE_GENERATED);
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "大纲已生成", buildOutlineResult(state));
@@ -123,7 +127,7 @@ public class ArticleAgentService {
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "正文已生成", buildContentResult(state));
 
-        articleAgentOrchestrator.executePhase4AnalyzeImages(state);
+        articleAgentOrchestrator.executePhase4AnalyzeImages(state, imageAnalyzeStreamHandler);
         state.setPhase(ArticlePhaseEnum.IMAGE_ANALYZED);
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "配图需求已分析", buildImageAnalyzeResult(state));
@@ -133,7 +137,7 @@ public class ArticleAgentService {
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "真实配图已生成", buildImageGenerateResult(state));
 
-        articleAgentOrchestrator.executePhase6MergeContent(state);
+        articleAgentOrchestrator.executePhase6MergeContent(state, mergeStreamHandler);
         state.setPhase(ArticlePhaseEnum.MERGED);
         articleStateMap.put(state.getTaskId(), state);
         sendEvent(eventHandler, state, "图文已合并", buildMergeContentResult(state));

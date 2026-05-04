@@ -5,6 +5,8 @@ import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.agent.config.StudioHookFactory;
+import com.yzb.agent.support.AgentStreamResult;
+import com.yzb.agent.support.AgentStreamRunner;
 import com.yzb.model.dto.image.ImageResult;
 import com.yzb.exception.ErrorCode;
 import com.yzb.exception.ThrowUtils;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * @author yangzhibin
@@ -33,13 +36,16 @@ public class ContentMergerAgent implements NodeAction {
     private final OpenAIChatModel deepSeekChatModel;
     private final StudioHookFactory studioHookFactory;
     private final ObjectMapper objectMapper;
+    private final AgentStreamRunner agentStreamRunner;
 
     public ContentMergerAgent(OpenAIChatModel deepSeekChatModel,
                               StudioHookFactory studioHookFactory,
-                              ObjectMapper objectMapper) {
+                              ObjectMapper objectMapper,
+                              AgentStreamRunner agentStreamRunner) {
         this.deepSeekChatModel = deepSeekChatModel;
         this.studioHookFactory = studioHookFactory;
         this.objectMapper = objectMapper;
+        this.agentStreamRunner = agentStreamRunner;
     }
 
     @Override
@@ -61,6 +67,13 @@ public class ContentMergerAgent implements NodeAction {
      * 调用模型，把图片自然插入正文合适位置。
      */
     public String merge(String content, List<ImageResult> images) {
+        return merge(content, images, null);
+    }
+
+    /**
+     * 调用模型，流式把图片自然插入正文合适位置。
+     */
+    public String merge(String content, List<ImageResult> images, Consumer<String> streamHandler) {
         ThrowUtils.throwIf(content == null || content.isBlank(),
                 ErrorCode.PARAMS_ERROR,
                 "content 不能为空");
@@ -111,11 +124,17 @@ public class ContentMergerAgent implements NodeAction {
                         """.formatted(content, imagesJson))
                 .build();
 
-        Msg response = agent.call(userMessage).block(Duration.ofSeconds(120));
+        String fullContent;
+        if (streamHandler == null) {
+            Msg response = agent.call(userMessage).block(Duration.ofSeconds(120));
 
-        ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "图文合并失败：模型没有返回内容");
+            ThrowUtils.throwIf(response == null, ErrorCode.OPERATION_ERROR, "图文合并失败：模型没有返回内容");
 
-        String fullContent = response.getTextContent();
+            fullContent = response.getTextContent();
+        } else {
+            AgentStreamResult result = agentStreamRunner.streamText(agent, userMessage, streamHandler);
+            fullContent = result.content();
+        }
         ThrowUtils.throwIf(fullContent == null || fullContent.isBlank(),
                 ErrorCode.OPERATION_ERROR,
                 "图文合并失败：模型返回为空");

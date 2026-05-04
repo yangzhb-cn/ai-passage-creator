@@ -6,7 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yzb.model.dto.image.ImageRequirement;
 import com.yzb.model.dto.image.ImageResult;
-import com.yzb.enums.ImageMethodEnum;
+import com.yzb.model.enums.ImageMethodEnum;
 import com.yzb.service.image.PexelsService;
 import org.springframework.stereotype.Component;
 

@@ -70,7 +70,11 @@ public class ArticleController {
                         request.topic(),
                         request.style(),
                         event -> sseEmitterManager.send(taskId, "phase", event),
-                        chunk -> sseEmitterManager.send(taskId, "content", chunk)
+                        chunk -> sseEmitterManager.send(taskId, "title_stream", chunk),
+                        chunk -> sseEmitterManager.send(taskId, "outline_stream", chunk),
+                        chunk -> sseEmitterManager.send(taskId, "content", chunk),
+                        chunk -> sseEmitterManager.send(taskId, "image_analyze_stream", chunk),
+                        chunk -> sseEmitterManager.send(taskId, "merge_stream", chunk)
                 );
                 sseEmitterManager.send(taskId, "complete", articleAgentService.buildMergeContentResult(state));
             } catch (Exception e) {

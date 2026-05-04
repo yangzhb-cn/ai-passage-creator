@@ -1,6 +1,6 @@
 package com.yzb.model.dto.article;
 
-import com.yzb.enums.ArticlePhaseEnum;
+import com.yzb.model.enums.ArticlePhaseEnum;
 
 import java.util.List;
 

@@ -4,7 +4,7 @@ package com.yzb.model.dto.article;
 
 import com.yzb.model.dto.image.ImageRequirement;
 import com.yzb.model.dto.image.ImageResult;
-import com.yzb.enums.ArticlePhaseEnum;
+import com.yzb.model.enums.ArticlePhaseEnum;
 import lombok.Data;
 
 import java.io.Serializable;

@@ -209,6 +209,22 @@ public class ArticleAgentOrchestrator {
     }
 
     /**
+     * 阶段1：流式生成标题方案。
+     */
+    public void executePhase1GenerateTitles(ArticleState articleState, Consumer<String> streamHandler) {
+        log.info("阶段1：开始流式生成标题, taskId={}", articleState.getTaskId());
+
+        List<TitleOption> titles = titleGeneratorAgent.generateTitles(
+                articleState.getTopic(),
+                articleState.getStyle(),
+                streamHandler
+        );
+
+        articleState.setTitleOptions(titles);
+        log.info("阶段1：流式标题生成完成, count={}", titles.size());
+    }
+
+    /**
      * 阶段2：根据标题方案生成大纲。
      */
     public void executePhase2GenerateOutline(ArticleState articleState) {
@@ -242,6 +258,23 @@ public class ArticleAgentOrchestrator {
         } catch (GraphStateException e) {
             throw new IllegalStateException("阶段2图构建失败", e);
         }
+    }
+
+    /**
+     * 阶段2：流式生成大纲。
+     */
+    public void executePhase2GenerateOutline(ArticleState articleState, Consumer<String> streamHandler) {
+        log.info("阶段2：开始流式生成大纲, taskId={}", articleState.getTaskId());
+
+        ArticleOutline outline = outlineGeneratorAgent.generateOutline(
+                articleState.getTopic(),
+                articleState.getStyle(),
+                articleState.getSelectedTitle(),
+                streamHandler
+        );
+
+        articleState.setOutline(outline);
+        log.info("阶段2：流式大纲生成完成, sections={}", outline.sections().size());
     }
 
     /**
@@ -328,6 +361,21 @@ public class ArticleAgentOrchestrator {
     }
 
     /**
+     * 阶段4：流式分析配图需求。
+     */
+    public void executePhase4AnalyzeImages(ArticleState articleState, Consumer<String> streamHandler) {
+        log.info("阶段4：开始流式分析配图需求, taskId={}", articleState.getTaskId());
+
+        List<ImageRequirement> imageRequirements = imageAnalyzerAgent.analyze(
+                articleState.getContent(),
+                streamHandler
+        );
+
+        articleState.setImageRequirements(imageRequirements);
+        log.info("阶段4：流式配图需求分析完成, count={}", imageRequirements.size());
+    }
+
+    /**
      * 阶段5：根据配图需求搜索真实图片。
      */
     public void executePhase5GenerateImages(ArticleState articleState) {
@@ -388,6 +436,22 @@ public class ArticleAgentOrchestrator {
         } catch (GraphStateException e) {
             throw new IllegalStateException("阶段6图构建失败", e);
         }
+    }
+
+    /**
+     * 阶段6：流式合并图文内容。
+     */
+    public void executePhase6MergeContent(ArticleState articleState, Consumer<String> streamHandler) {
+        log.info("阶段6：开始流式合并图文, taskId={}", articleState.getTaskId());
+
+        String fullContent = contentMergerAgent.merge(
+                articleState.getContent(),
+                articleState.getImages(),
+                streamHandler
+        );
+
+        articleState.setFullContent(fullContent);
+        log.info("阶段6：流式图文合并完成, length={}", fullContent.length());
     }
 
     /**
