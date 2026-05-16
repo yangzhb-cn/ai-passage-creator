@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Passage Creator</title>
+    <link rel="stylesheet" href="/styles.css?v=2">
+</head>
+<body>
+<main class="app-shell">
+    <section class="workspace">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">AI Passage Creator</p>
+                <h1>文章生成调试台</h1>
+            </div>
+            <div class="status" id="status">空闲</div>
+        </header>
+
+        <section class="compose">
+            <label>
+                <span>选题</span>
+                <input id="topicInput" value="AI 如何改变普通人的工作方式">
+            </label>
+            <label>
+                <span>风格</span>
+                <textarea id="styleInput" rows="3">科技风，通俗易懂，适合小红书读者</textarea>
+            </label>
+            <div class="actions">
+                <button id="startBtn">开始生成</button>
+                <button id="stopBtn" class="secondary" disabled>停止</button>
+                <button id="clearBtn" class="secondary">清空</button>
+            </div>
+        </section>
+
+        <section class="panels">
+            <div class="panel timeline-panel">
+                <div class="panel-head">
+                    <h2>实时流</h2>
+                    <span id="eventCount">0 events</span>
+                </div>
+                <div class="phase-list" id="phaseList"></div>
+                <div class="stream-grid">
+                    <article>
+                        <h3>标题 Agent</h3>
+                        <pre id="titleStream"></pre>
+                    </article>
+                    <article>
+                        <h3>大纲 Agent</h3>
+                        <pre id="outlineStream"></pre>
+                    </article>
+                    <article>
+                        <h3>正文 Agent</h3>
+                        <pre id="contentStream"></pre>
+                    </article>
+                    <article>
+                        <h3>配图分析 Agent</h3>
+                        <pre id="imageAnalyzeStream"></pre>
+                    </article>
+                    <article>
+                        <h3>图文合并 Agent</h3>
+                        <pre id="mergeStream"></pre>
+                    </article>
+                </div>
+            </div>
+
+            <div class="panel result-panel">
+                <div class="panel-head">
+                    <h2>最终结果</h2>
+                    <span id="taskIdLabel">未创建任务</span>
+                </div>
+                <div id="resultPreview" class="preview empty">等待生成完成</div>
+            </div>
+        </section>
+    </section>
+</main>
+<script src="/app.js?v=2"></script>
+</body>
+</html>

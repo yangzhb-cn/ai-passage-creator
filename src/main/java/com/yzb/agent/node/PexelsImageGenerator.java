@@ -8,6 +8,7 @@ import com.yzb.model.dto.image.ImageRequirement;
 import com.yzb.model.dto.image.ImageResult;
 import com.yzb.model.enums.ImageMethodEnum;
 import com.yzb.service.image.PexelsService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Map;
  * @description Pexels 图片生成节点：根据配图需求搜索真实图片。
  */
 @Component
+@Slf4j
 public class PexelsImageGenerator implements NodeAction {
 
     public static final String INPUT_IMAGE_REQUIREMENTS = "imageRequirements";
@@ -59,7 +61,12 @@ public class PexelsImageGenerator implements NodeAction {
         ImageMethodEnum finalMethod = method;
 
         if (method == ImageMethodEnum.PEXELS) {
-            url = pexelsService.searchImage(requirement.keywords());
+            try {
+                url = pexelsService.searchImage(requirement.keywords());
+            } catch (Exception e) {
+                log.warn("Pexels 图片搜索失败，使用兜底图片, position={}, keywords={}",
+                        requirement.position(), requirement.keywords(), e);
+            }
         }
 
         if (url == null || url.isBlank()) {
